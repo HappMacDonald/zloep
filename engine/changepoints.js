@@ -31,8 +31,10 @@ export function visualKey(c, t) {
   if (t < c.start || t >= c.start + clipDuration(c)) return null;
   if (c.kind === 'sequence') {
     const f = c.frames[frameIndexAt(c.frames, t - c.start)];
+    if (f.sourceFrame === null) return null;   // blank hold: draws nothing, same key as outside the clip
     return `S|${c.mediaHash}|${f.sourceFrame}|${c.x}|${c.y}|${c.alpha}`;
   }
+  if (c.kind === 'image') return `I|${c.mediaHash}|${c.x}|${c.y}|${c.alpha}`;
   return genKey(c);
 }
 

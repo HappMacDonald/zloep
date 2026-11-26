@@ -11,7 +11,7 @@ export const clipsAt = (p, t) => p.clips.filter(c => t >= c.start && t < clipEnd
 // passes measureText(clip) -> {x,y,width,height}; without it text bounds are null.
 export function clipBounds(p, clip, measureText) {
   if (clip.kind === 'rect') return { x: clip.x, y: clip.y, width: clip.width, height: clip.height };
-  if (clip.kind === 'sequence') {
+  if (clip.kind === 'sequence' || clip.kind === 'image') {
     const m = p.media.find(m => m.sha256 === clip.mediaHash);
     return m ? { x: clip.x, y: clip.y, width: m.dimensions[0], height: m.dimensions[1] } : null;
   }
@@ -47,7 +47,7 @@ export function snapTime(p, tick, { thresholdTicks = 0, playhead = null, exclude
 export function timelineBars(p) {
   return p.clips.map((c, i) => {
     let label;
-    if (c.kind === 'sequence') label = p.media.find(m => m.sha256 === c.mediaHash)?.name ?? c.mediaHash.slice(0, 8);
+    if (c.kind === 'sequence' || c.kind === 'image') label = p.media.find(m => m.sha256 === c.mediaHash)?.name ?? c.mediaHash.slice(0, 8);
     else if (c.kind === 'text') label = c.text.slice(0, 24) || '(empty text)';
     else label = 'rect';
     return { id: c.id, kind: c.kind, layer: i, start: c.start, end: clipEnd(c), label };
@@ -56,7 +56,7 @@ export function timelineBars(p) {
 
 // Hashes the current project's clips use (for "clear unused" on the library).
 export const referencedHashes = p =>
-  new Set(p.clips.filter(c => c.kind === 'sequence').map(c => c.mediaHash));
+  new Set(p.clips.filter(c => c.mediaHash).map(c => c.mediaHash));
 
 // For the export dialog.
 export function outputSummary(p, opts) {

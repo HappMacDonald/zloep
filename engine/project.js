@@ -13,7 +13,7 @@ export function createProject({ width, height, fps = [30, 1] }) {
       tickRate: tickRateFor(fps),      // always a multiple of lcm(1000, fps[0])
       crop: null,                      // {x,y,width,height} | null
       dilation: [1, 1],                // duration multiplier [num, den]
-      output: { loop: 0, minDelayMs: 0, keyframeInterval: 0 },
+      output: { loop: 0, minDelayMs: 15, keyframeInterval: 0 },
     },
     media: [],                         // [{sha256,name,size,type,dimensions:[w,h],frameCount}]
     clips: [],                         // array order = layer order (last is on top)
@@ -30,6 +30,10 @@ export const rectClip = o => ({
   kind: 'rect', start: o.start ?? 0, duration: o.duration,
   x: o.x ?? 0, y: o.y ?? 0, width: o.width, height: o.height,
   fill: o.fill ?? '#000000', alpha: o.alpha ?? 1,
+});
+export const imageClip = o => ({
+  kind: 'image', mediaHash: o.mediaHash, start: o.start ?? 0, duration: o.duration,
+  x: o.x ?? 0, y: o.y ?? 0, alpha: o.alpha ?? 1,
 });
 export const textClip = o => ({
   kind: 'text', start: o.start ?? 0, duration: o.duration,
@@ -88,6 +92,8 @@ export function validateProject(p) {
   const int = Number.isInteger, pos = n => int(n) && n > 0, nn = n => int(n) && n >= 0;
   const fin = n => typeof n === 'number' && Number.isFinite(n);
   if (!p || typeof p !== 'object') return { errors: ['project is not an object'], warnings };
+  if (Array.isArray(p.clips) && p.clips.filter(c => c && c.kind === 'sequence').length > 1)
+    err('at most one sequence clip is supported in this version');
   if (p.version !== PROJECT_VERSION) err(`version must be ${PROJECT_VERSION}`);
 
   const s = p.settings;
@@ -124,7 +130,7 @@ export function validateProject(p) {
     if (typeof c.id !== 'string' || !c.id) e('id missing'); else if (ids.has(c.id)) e('duplicate id'); else ids.add(c.id);
     if (!nn(c.start)) e('start must be a non-negative integer');
     if (!fin(c.alpha) || c.alpha < 0 || c.alpha > 1) e('alpha must be a number in 0..1');
-    if (c.kind === 'sequence' || c.kind === 'text' || c.kind === 'rect') {
+    if (c.kind === 'sequence' || c.kind === 'text' || c.kind === 'rect' || c.kind === 'image') {
       if (!int(c.x) || !int(c.y)) e('x and y must be integers');
     }
     if (c.kind === 'sequence') {
@@ -132,8 +138,8 @@ export function validateProject(p) {
       if (!m) e('unknown media ' + c.mediaHash);
       if (!Array.isArray(c.frames) || !c.frames.length) return e('frames must be a non-empty array');
       c.frames.forEach((f, j) => {
-        if (!f || !nn(f.sourceFrame)) e(`frames[${j}].sourceFrame must be a non-negative integer`);
-        else if (m && pos(m.frameCount) && f.sourceFrame >= m.frameCount) warnings.push(`${at}: frames[${j}].sourceFrame ${f.sourceFrame} is out of range (media has ${m.frameCount})`);
+        if (!f || !(f.sourceFrame === null || nn(f.sourceFrame))) e(`frames[${j}].sourceFrame must be a non-negative integer, or null for a blank hold`);
+        else if (f.sourceFrame !== null && m && pos(m.frameCount) && f.sourceFrame >= m.frameCount) warnings.push(`${at}: frames[${j}].sourceFrame ${f.sourceFrame} is out of range (media has ${m.frameCount})`);
         if (!f || !pos(f.durationTicks)) e(`frames[${j}].durationTicks must be a positive integer`);
       });
     } else if (c.kind === 'text') {
@@ -148,6 +154,11 @@ export function validateProject(p) {
       if (!pos(c.duration)) e('duration must be a positive integer');
       if (!pos(c.width) || !pos(c.height)) e('width/height must be positive integers');
       if (typeof c.fill !== 'string') e('fill must be a string');
+    } else if (c.kind === 'image') {
+      if (!pos(c.duration)) e('duration must be a positive integer');
+      const m = media.get(c.mediaHash);
+      if (!m) e('unknown media ' + c.mediaHash);
+      else if (m.frameCount !== 1) warnings.push(`${at}: media has ${m.frameCount} frames; only frame 0 is shown`);
     } else e('unknown kind ' + JSON.stringify(c.kind));
   });
   return { errors, warnings };

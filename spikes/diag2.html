@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zloep diagnostics 2</title>
+<style>
+  body { font: 14px system-ui; margin: 16px; background: #222; color: #ddd }
+  #log { background: #111; padding: 8px; white-space: pre-wrap; font: 13px Consolas, monospace }
+  .ok { color: #6c6 } .bad { color: #f66 } .info { color: #9cf }
+</style>
+<input type="file" id="file" accept=".webp,image/webp">
+<button id="run" disabled>Run</button>
+<div id="log"></div>
+
+<script type="module">
+import { buildFixture } from './fixture.js';
+import { analyze, fmt, toU8, decodePixels, mkCanvas } from './diaglib.js';
+import { renderFrame } from '../engine/render.js';
+import { muxAnimWebP } from '../lib/webp.js';
+
+const $ = id => document.getElementById(id);
+const log = (m, c = '') => { const d = document.createElement('div'); d.className = c; d.textContent = m; $('log').append(d); };
+const line = (name, a) => { log(`${name}: ${fmt(a)}`, a.px ? 'bad' : 'ok'); a.samples.slice(0, 2).forEach(s => log('     ' + s)); };
+let S = null;
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) { S = await buildFixture(f, m => log(m, 'info')); $('run').disabled = false; } };
+$('run').onclick = async () => { $('run').disabled = true; try { await D5(); await D6(); await D4(); } catch (e) { log('threw: ' + (e.stack || e), 'bad'); } log('done.', 'info'); $('run').disabled = false; };
+
+// D5: exhaustive (alpha x value) roundtrip for gray and red-only pixels.
+async function D5() {
+  log('--- D5: exhaustive roundtrip, every alpha x every value ---', 'info');
+  const N = 256;
+  for (const [name, mk] of [['gray', v => [v, v, v]], ['red-only', v => [v, 0, 0]]]) {
+    const c = mkCanvas(N, N), x = c.getContext('2d', { willReadFrequently: true });
+    const id = x.createImageData(N, N);
+    for (let a = 0; a < N; a++) for (let v = 0; v < N; v++) { const i = (a * N + v) * 4; id.data.set([...mk(v), a], i); }
+    x.putImageData(id, 0, 0);
+    const E = x.getImageData(0, 0, N, N).data;
+    const G = await decodePixels(await toU8(c), 0, N, N);
+    line(name, analyze(E, G, N));
+  }
+}
+
+// D6: where does the loss enter? Frame at tick 100 (first differing frame in D3).
+async function D6() {
+  log('--- D6: encode-path isolation at tick 100 ---', 'info');
+  const { project, W, H, env } = S;
+  const rc = mkCanvas(W, H), rctx = rc.getContext('2d', { willReadFrequently: true });
+  await renderFrame(rctx, project, 0, env);
+  const first = await toU8(rc);
+  await renderFrame(rctx, project, 100, env);
+  const exp = rctx.getImageData(0, 0, W, H).data;
+  const slot = cpu => { const s = mkCanvas(W, H), x = s.getContext('2d', cpu ? { willReadFrequently: true } : {}); x.globalCompositeOperation = 'copy'; x.drawImage(rc, 0, 0); return s; };
+  const s1 = await toU8(rc);
+  line('S1 still, direct from render canvas', analyze(exp, await decodePixels(s1, 0, W, H), W));
+  line('S2 still, via default-canvas copy (as exporter)', analyze(exp, await decodePixels(await toU8(slot(false)), 0, W, H), W));
+  line('S3 still, via CPU-canvas copy', analyze(exp, await decodePixels(await toU8(slot(true)), 0, W, H), W));
+  const full = d => ({ x: 0, y: 0, width: W, height: H, duration: 50, data: d });
+  line('S4 one-frame animation', analyze(exp, await decodePixels(muxAnimWebP({ width: W, height: H, frames: [full(s1)] }), 0, W, H), W));
+  line('S5 two-frame animation, decoded frame 1', analyze(exp, await decodePixels(muxAnimWebP({ width: W, height: H, frames: [full(first), full(s1)] }), 1, W, H), W));
+}
+
+// D4: alpha rounding, CPU canvas vs default canvas, raw vs quantized globalAlpha.
+async function D4() {
+  log('--- D4: globalAlpha rounding (differing pixels CPU vs default canvas) ---', 'info');
+  const { W, H } = S;
+  const lease = await S.frames.acquire(S.hash, 10);
+  const draw = (ctx, kind, a) => {
+    ctx.clearRect(0, 0, W, H); ctx.globalAlpha = a;
+    if (kind === 'rect') { ctx.fillStyle = '#ff0000'; ctx.fillRect(10, 10, 133, 50); }
+    else ctx.drawImage(lease.image, 0, 0);
+    ctx.globalAlpha = 1;
+  };
+  for (const alpha of [0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9]) {
+    const res = [];
+    for (const kind of ['rect', 'image']) for (const q of [false, true]) {
+      const a = q ? Math.round(alpha * 255) / 255 : alpha;
+      const cpu = mkCanvas(W, H).getContext('2d', { willReadFrequently: true });
+      const gpu = mkCanvas(W, H).getContext('2d');
+      draw(cpu, kind, a); draw(gpu, kind, a);
+      res.push(`${kind}${q ? '-q' : ''}=${analyze(cpu.getImageData(0, 0, W, H).data, gpu.getImageData(0, 0, W, H).data, W).px}`);
+    }
+    log(`alpha ${alpha}: ${res.join('  ')}`);
+  }
+  lease.release();
+}
+</script>

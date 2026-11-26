@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zloep: import spike</title>
+<style>
+  body{font:14px system-ui,sans-serif;margin:16px;background:#222;color:#ddd}
+  #drop{border:2px dashed #666;padding:14px;margin:8px 0;width:420px;text-align:center}
+  #drop.over{border-color:#6d6}
+  canvas{background:repeating-conic-gradient(#555 0 25%,#444 0 50%) 0 0/16px 16px;max-width:90vw;display:block;margin:8px 0}
+  table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #555;padding:2px 8px;text-align:right}
+  pre{background:#111;padding:8px;max-height:300px;overflow:auto}
+  button{font:inherit;padding:4px 14px}
+</style>
+<h2>Import spike</h2>
+<div id="env"></div>
+<p><input type="file" id="file" accept="image/*"> <span id="status"></span></p>
+<div id="drop">or drop a file here</div>
+<canvas id="cv" width="16" height="16"></canvas>
+<p><button id="play" disabled>Play</button>
+   <input type="range" id="scrub" min="0" max="0" value="0" style="width:400px" disabled>
+   <span id="pos"></span></p>
+<div id="info"></div>
+<table id="durs"></table>
+<pre id="json"></pre>
+
+<script type="module">
+import { checkEnv } from '../lib/env.js';
+import { createLibrary } from '../lib/library.js';
+import { createFrameSource } from '../lib/framesource.js';
+import { projectFromImport } from '../engine/importer.js';
+import { renderFrame } from '../engine/render.js';
+import { tableDuration } from '../engine/frametable.js';
+import { msToTicks, ticksToMs } from '../engine/time.js';
+
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d');
+const back = document.createElement('canvas'), bctx = back.getContext('2d');   // back buffer: avoids flicker
+const e = checkEnv();
+$('env').textContent = e.ok ? 'env ok' : 'ENV PROBLEMS: ' + e.problems.join('; ');
+if (!e.ok) $('file').disabled = true;
+
+const lib = createLibrary();
+const frames = createFrameSource({});
+const env = { frames, generated: { acquire: async () => null, tryAcquire: () => null } };  // no text in this spike
+
+let project = null, total = 0, playing = false, t0 = 0;
+let want = 0, current = -1, busy = false;
+
+async function pump() {
+  if (busy) return;
+  busy = true;
+  try {
+    while (want !== current) {
+      const tk = want;
+      bctx.clearRect(0, 0, back.width, back.height);
+      const res = await renderFrame(bctx, project, tk, env);
+      ctx.clearRect(0, 0, cv.width, cv.height);      // clear + blit happen synchronously together
+      ctx.drawImage(back, 0, 0);
+      current = tk;
+      if (res.missing.length || res.outOfRange.length)
+        $('status').textContent = `render: missing ${res.missing.length}, outOfRange ${res.outOfRange.length}`;
+    }
+  } catch (err) { $('status').textContent = 'render error: ' + err; console.error(err); }
+  finally { busy = false; }
+}
+function setTick(tk) {
+  want = tk; $('scrub').value = tk;
+  $('pos').textContent = `tick ${tk} / ${total} (${ticksToMs(tk, project.settings.tickRate).toFixed(0)} ms)`;
+  pump();
+}
+function loop() {
+  if (!playing) return;
+  const el = Math.max(0, performance.now() - t0);          // never negative
+  setTick(Math.floor(msToTicks(el, project.settings.tickRate)) % total);
+  requestAnimationFrame(loop);
+}
+$('play').onclick = () => {
+  playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play';
+  if (playing) { t0 = performance.now() - ticksToMs(want, project.settings.tickRate); requestAnimationFrame(loop); }
+};
+$('scrub').oninput = ev => { playing = false; $('play').textContent = 'Play'; setTick(+ev.target.value); };
+
+async function load(file) {
+  try {
+    playing = false; $('play').textContent = 'Play';
+    $('status').textContent = 'inspecting…';
+    const t = performance.now();
+    const rec = await lib.inspect(file, { onProgress: (i, n) => { $('status').textContent = `probing frame ${i}/${n}`; } });
+    lib.add(rec);
+    frames.addMedia(rec.entry.sha256, rec.blob, rec.entry.type);
+    const r = projectFromImport(rec.entry, rec.durationsUs);
+    project = r.project;
+    const clip = project.clips[0], s = project.settings;
+    total = tableDuration(clip.frames);
+    cv.width = back.width = s.width; cv.height = back.height = s.height;
+    current = -1;
+    $('scrub').max = total - 1; $('scrub').disabled = false; $('play').disabled = false;
+    $('info').innerHTML = `<b>${rec.entry.name}</b> ${rec.entry.type}, ${rec.entry.dimensions.join('×')}, ` +
+      `${rec.entry.frameCount} frames, probe ${(performance.now() - t).toFixed(0)} ms<br>` +
+      `fps <b>${s.fps.join('/')}</b> (source: <b>${r.fpsSource}</b>), tickRate <b>${s.tickRate}</b>, ` +
+      `total ${total} ticks = ${ticksToMs(total, s.tickRate).toFixed(1)} ms`;
+    const rows = clip.frames.slice(0, 12).map((f, i) =>
+      `<tr><td>${i}<td>${rec.durationsUs[i] ?? 'null'}<td>${f.durationTicks}<td>${ticksToMs(f.durationTicks, s.tickRate).toFixed(2)}</tr>`);
+    $('durs').innerHTML = '<tr><th>frame<th>source µs<th>ticks<th>ms</tr>' + rows.join('') +
+      (clip.frames.length > 12 ? `<tr><td colspan=4>… ${clip.frames.length - 12} more` : '');
+    $('json').textContent = JSON.stringify(project, (k, v) =>
+      k === 'frames' && Array.isArray(v) && v.length > 6 ? `[${v.length} entries; first ${JSON.stringify(v[0])}]` : v, 1);
+    $('status').textContent = 'ok';
+    setTick(0);
+  } catch (err) { $('status').textContent = 'ERROR: ' + err; console.error(err); }
+}
+$('file').onchange = ev => ev.target.files[0] && load(ev.target.files[0]);
+const drop = $('drop');
+drop.ondragover = ev => { ev.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = ev => { ev.preventDefault(); drop.classList.remove('over'); ev.dataTransfer.files[0] && load(ev.dataTransfer.files[0]); };
+</script>

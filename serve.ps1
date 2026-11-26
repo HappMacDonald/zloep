@@ -6,7 +6,7 @@ $l.Start(); "Serving $root on http://localhost:$port/  (Ctrl+C to stop)"
 while ($l.IsListening) {
   $c = $l.GetContext()
   $rel = [Uri]::UnescapeDataString($c.Request.Url.AbsolutePath.TrimStart('/'))
-  if ($rel -eq '') { $rel = 'spike4.html' }
+  if ($rel -eq '') { $rel = 'index.html' }
   $p = Join-Path $root $rel
   if (($rel -notmatch '\.\.') -and (Test-Path $p -PathType Leaf)) {
     $ext = [IO.Path]::GetExtension($p).ToLower()

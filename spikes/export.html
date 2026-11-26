@@ -1,0 +1,110 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zloep export spike</title>
+<style>
+  body { font: 14px system-ui; margin: 16px; background: #222; color: #ddd }
+  #log { background: #111; padding: 8px; white-space: pre-wrap; font: 13px Consolas, monospace }
+  .ok { color: #6c6 } .bad { color: #f66 } .info { color: #9cf }
+  .out { display: inline-block; margin: 8px 12px 8px 0; vertical-align: top }
+  img { display: block; max-width: 220px; background: repeating-conic-gradient(#999 0 25%, #bbb 0 50%) 0 0 / 16px 16px }
+  a { color: #9cf }
+</style>
+<input type="file" id="file" accept=".webp,image/webp">
+<button id="run" disabled>Run export checks</button>
+<div id="outs"></div>
+<div id="log"></div>
+
+<script type="module">
+import { buildFixture, mkCanvas } from './fixture.js';
+import { exportWebP } from '../lib/exporter.js';
+import { renderFrame } from '../engine/render.js';
+import { validateProject } from '../engine/project.js';
+
+const $ = id => document.getElementById(id);
+const log = (m, c = '') => { const d = document.createElement('div'); d.className = c; d.textContent = m; $('log').append(d); };
+const check = (name, ok, extra = '') => log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? ' — ' + extra : ''}`, ok ? 'ok' : 'bad');
+const ndiff = (a, b) => { if (a.length !== b.length) return Infinity; let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+// Perceptual comparison: alpha within 1, and PREMULTIPLIED colour within 1 (what a viewer blends).
+const pm = (u, a) => Math.round(u * a / 255);
+function exceed(exp, got) {
+  let n = 0, worst = 0;
+  for (let i = 0; i < exp.length; i += 4) {
+    const A = exp[i + 3], B = got[i + 3];
+    let d = Math.abs(A - B);
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(pm(exp[i + c], A) - pm(got[i + c], B)));
+    if (d > 1) n++;
+    if (d > worst) worst = d;
+  }
+  return { n, worst };
+}
+let S = null;
+
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { S = await buildFixture(f, m => log(m, 'info')); $('run').disabled = false; log('Fixture ready.', 'info'); }
+  catch (err) { log('fixture failed: ' + (err.stack || err), 'bad'); }
+};
+$('run').onclick = async () => { $('run').disabled = true; try { await runAll(); } catch (e) { log('threw: ' + (e.stack || e), 'bad'); } $('run').disabled = false; };
+
+// Decode our own output and compare every planned frame against a fresh renderFrame.
+async function verify(project, out) {
+  const { crop } = out;
+  const dec = new ImageDecoder({ data: out.bytes, type: 'image/webp' });
+  await dec.tracks.ready; await dec.completed;
+  const n = dec.tracks.selectedTrack.frameCount;
+  const dc = mkCanvas(crop.width, crop.height), dctx = dc.getContext('2d', { willReadFrequently: true });
+  const decoded = []; let t = 0, dimsOk = true;
+  for (let j = 0; j < n; j++) {
+    const { image } = await dec.decode({ frameIndex: j });
+    if (image.displayWidth !== crop.width || image.displayHeight !== crop.height) dimsOk = false;
+    dctx.clearRect(0, 0, crop.width, crop.height); dctx.drawImage(image, 0, 0);
+    decoded.push({ startMs: Math.round(t / 1000), px: dctx.getImageData(0, 0, crop.width, crop.height).data });
+    t += image.duration; image.close();
+  }
+  dec.close();
+  const rctx = mkCanvas(S.W, S.H).getContext('2d', { willReadFrequently: true });
+  let bad = 0, worst = 0;
+  for (const pf of out.plan.frames) {
+    await renderFrame(rctx, project, pf.tick, S.env);
+    const exp = rctx.getImageData(crop.x, crop.y, crop.width, crop.height).data;
+    let d = decoded[0]; for (const x of decoded) if (x.startMs <= pf.startMs) d = x;
+    const e = exceed(exp, d.px); bad += e.n; worst = Math.max(worst, e.worst);
+  }
+  return { n, totalMs: Math.round(t / 1000), dimsOk, bad, worst };
+}
+
+async function runAll() {
+  const { W, H } = S;
+  const setS = (p, patch) => ({ ...p, settings: { ...p.settings, ...patch } });
+  const scenarios = [
+    { name: 'default', make: p => p },
+    { name: 'crop-odd', make: p => setS(p, { crop: { x: 51, y: 33, width: Math.min(301, W - 51), height: Math.min(121, H - 33) } }) },
+    { name: 'keyframes-4', make: p => setS(p, { output: { ...p.settings.output, keyframeInterval: 4 } }) },
+    { name: 'blank-lead', make: p => ({ ...p, clips: [{ ...p.clips[0], start: 100 }] }) },   // first frame fully transparent
+    { name: 'gpu-readback', make: p => p, opts: { readback: 'gpu' } },
+  ];
+  const results = {}; $('outs').textContent = '';
+  for (const sc of scenarios) {
+    const project = sc.make(S.project);
+    const v = validateProject(project);
+    if (v.errors.length) { check(sc.name + ': project valid', false, v.errors.join(' | ')); continue; }
+    const out = await exportWebP(project, S.env, sc.opts);
+    results[sc.name] = out;
+    const vr = await verify(project, out);
+    const st = out.stats;
+    check(`${sc.name}: decoded output matches renderFrame (alpha ±1, premultiplied colour ±1; timing exact)`,
+      vr.bad === 0 && vr.dimsOk && vr.n === st.emitted && vr.totalMs === out.plan.totalMs,
+      `pixels beyond tolerance=${vr.bad}, worst delta=${vr.worst}, frames ${vr.n}/${st.emitted}, ms ${vr.totalMs}/${out.plan.totalMs}, size ${out.crop.width}x${out.crop.height}`);
+    log(`   planned ${st.planned}, emitted ${st.emitted}, merged ${st.merged}, full ${st.full}, ${st.bytes} bytes, ${st.ms} ms`, 'info');
+    if (sc.sameBytesAs) {
+      const a = results[sc.sameBytesAs].bytes, b = out.bytes;
+      check(`${sc.name}: byte-identical to ${sc.sameBytesAs} (cpu vs gpu readback)`, a.length === b.length && a.every((x, i) => x === b[i]));
+    }
+    const url = URL.createObjectURL(new Blob([out.bytes], { type: 'image/webp' }));
+    const box = document.createElement('div'); box.className = 'out';
+    box.innerHTML = `<img src="${url}"><a href="${url}" download="zloep-${sc.name}.webp">zloep-${sc.name}.webp</a>`;
+    $('outs').append(box);
+  }
+  log('done. Download links above are for webpmux/anim_dump.', 'info');
+}
+</script>

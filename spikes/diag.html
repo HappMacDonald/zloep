@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zloep diagnostics</title>
+<style>
+  body { font: 14px system-ui; margin: 16px; background: #222; color: #ddd }
+  #log { background: #111; padding: 8px; white-space: pre-wrap; font: 13px Consolas, monospace }
+  .ok { color: #6c6 } .bad { color: #f66 } .info { color: #9cf }
+</style>
+<input type="file" id="file" accept=".webp,image/webp">
+<button id="run" disabled>Run diagnostics</button>
+<div id="log"></div>
+
+<script type="module">
+import { buildFixture, mkCanvas } from './fixture.js';
+import { exportWebP } from '../lib/exporter.js';
+import { renderFrame } from '../engine/render.js';
+
+const $ = id => document.getElementById(id);
+const log = (m, c = '') => { const d = document.createElement('div'); d.className = c; d.textContent = m; $('log').append(d); };
+let S = null;
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) { S = await buildFixture(f, m => log(m, 'info')); $('run').disabled = false; } };
+$('run').onclick = async () => { $('run').disabled = true; try { await D1(); await D2(); await D3(); } catch (e) { log('threw: ' + (e.stack || e), 'bad'); } log('diagnostics done.', 'info'); $('run').disabled = false; };
+
+function analyze(exp, got, w) {
+  let px = 0, maxD = 0, aDiff = 0, aMin = 256, aMax = -1, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  const samples = [];
+  for (let i = 0; i < exp.length; i += 4) {
+    let d = 0;
+    for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(exp[i + c] - got[i + c]));
+    if (!d) continue;
+    px++; maxD = Math.max(maxD, d);
+    if (exp[i + 3] !== got[i + 3]) aDiff++;
+    aMin = Math.min(aMin, exp[i + 3]); aMax = Math.max(aMax, exp[i + 3]);
+    const p = i / 4, x = p % w, y = (p / w) | 0;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    if (samples.length < 4) samples.push(`(${x},${y}) exp=[${[...exp.slice(i, i + 4)]}] got=[${[...got.slice(i, i + 4)]}]`);
+  }
+  return { px, maxD, aDiff, aRange: px ? [aMin, aMax] : null, bbox: px ? [x0, y0, x1, y1] : null, samples };
+}
+const fmt = a => `px=${a.px} maxDelta=${a.maxD} alphaDiffs=${a.aDiff} alphaOfDiffering=${JSON.stringify(a.aRange)} bbox=${JSON.stringify(a.bbox)}`;
+
+// D1: pure canvas->toBlob->ImageDecoder roundtrip on random RGBA, bucketed by alpha.
+async function D1() {
+  log('--- D1: roundtrip noise on random RGBA (256x256) ---', 'info');
+  const N = 256, c = mkCanvas(N, N), x = c.getContext('2d', { willReadFrequently: true });
+  const id = x.createImageData(N, N);
+  let s = 12345; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) >>> 24);
+  for (let i = 0; i < id.data.length; i++) id.data[i] = r();
+  x.putImageData(id, 0, 0);
+  const E = x.getImageData(0, 0, N, N).data;
+  const blob = await new Promise(res => c.toBlob(res, 'image/webp', 1.0));
+  const dec = new ImageDecoder({ data: await blob.arrayBuffer(), type: 'image/webp' });
+  const { image } = await dec.decode({ frameIndex: 0 });
+  const c2 = mkCanvas(N, N), x2 = c2.getContext('2d', { willReadFrequently: true });
+  x2.drawImage(image, 0, 0); image.close(); dec.close();
+  const G = x2.getImageData(0, 0, N, N).data;
+  const a = analyze(E, G, N);
+  log(fmt(a), a.px ? 'bad' : 'ok'); a.samples.forEach(t => log('   ' + t));
+  const buckets = [[0, 0], [1, 31], [32, 127], [128, 254], [255, 255]];
+  for (const [lo, hi] of buckets) {
+    let tot = 0, bad = 0;
+    for (let i = 0; i < E.length; i += 4) if (E[i + 3] >= lo && E[i + 3] <= hi) { tot++; if (E[i] !== G[i] || E[i + 1] !== G[i + 1] || E[i + 2] !== G[i + 2] || E[i + 3] !== G[i + 3]) bad++; }
+    log(`   alpha ${lo}-${hi}: ${bad}/${tot} pixels differ`);
+  }
+}
+
+// D2: GPU-style canvas vs willReadFrequently canvas, per layer type.
+async function D2() {
+  log('--- D2: default canvas vs willReadFrequently canvas, per layer ---', 'info');
+  const { project, W, H, env } = S;
+  const subsets = { ball: [0], rect: [1], text: [2], 'ball+text': [0, 2], all: [0, 1, 2] };
+  for (const [name, idx] of Object.entries(subsets)) for (const tick of [501, 750]) {
+    const p = { ...project, clips: idx.map(i => project.clips[i]) };
+    const cpu = mkCanvas(W, H).getContext('2d', { willReadFrequently: true });
+    const gpu = mkCanvas(W, H).getContext('2d');
+    await renderFrame(cpu, p, tick, env); await renderFrame(gpu, p, tick, env);
+    const a = analyze(cpu.getImageData(0, 0, W, H).data, gpu.getImageData(0, 0, W, H).data, W);
+    log(`${name} @${tick}: ${fmt(a)}`, a.px ? 'bad' : 'ok');
+    if (a.px) a.samples.slice(0, 2).forEach(t => log('   ' + t));
+  }
+}
+
+// D3: default CPU export, decoded, analysed per planned frame.
+async function D3() {
+  log('--- D3: default export vs decoded output ---', 'info');
+  const out = await exportWebP(S.project, S.env);
+  const { crop } = out;
+  const dec = new ImageDecoder({ data: out.bytes, type: 'image/webp' });
+  await dec.tracks.ready; await dec.completed;
+  const dctx = mkCanvas(crop.width, crop.height).getContext('2d', { willReadFrequently: true });
+  const decoded = []; let t = 0;
+  for (let j = 0; j < dec.tracks.selectedTrack.frameCount; j++) {
+    const { image } = await dec.decode({ frameIndex: j });
+    dctx.clearRect(0, 0, crop.width, crop.height); dctx.drawImage(image, 0, 0);
+    decoded.push({ startMs: Math.round(t / 1000), px: dctx.getImageData(0, 0, crop.width, crop.height).data });
+    t += image.duration; image.close();
+  }
+  const rctx = mkCanvas(S.W, S.H).getContext('2d', { willReadFrequently: true });
+  const per = []; let first = null;
+  for (const pf of out.plan.frames) {
+    await renderFrame(rctx, S.project, pf.tick, S.env);
+    const exp = rctx.getImageData(crop.x, crop.y, crop.width, crop.height).data;
+    let d = decoded[0]; for (const x of decoded) if (x.startMs <= pf.startMs) d = x;
+    const a = analyze(exp, d.px, crop.width);
+    per.push(a.px); if (a.px && !first) first = { tick: pf.tick, a };
+  }
+  log('differing pixels per planned frame: ' + per.join(','));
+  if (first) { log(`first differing frame (tick ${first.tick}): ${fmt(first.a)}`, 'bad'); first.a.samples.forEach(s => log('   ' + s)); }
+  else log('no differences', 'ok');
+}
+</script>

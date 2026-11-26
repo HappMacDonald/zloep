@@ -52,3 +52,58 @@ export function trimFrames(t, from, to) {
     throw new RangeError(`bad trim range ${from}..${to} for ${t.length} frames`);
   return t.slice(from, to);
 }
+// ---- spans: offsets are ticks relative to the clip start; spans are [from, to) ----
+function checkOffset(t, offset) {
+  const total = tableDuration(t);
+  if (!(Number.isInteger(offset) && offset >= 0 && offset <= total))
+    throw new RangeError(`offset ${offset} out of range 0..${total}`);
+}
+
+// Make `offset` a frame boundary by dividing the entry containing it (both halves keep
+// sourceFrame, including null). Returns the SAME table object if it already is a boundary.
+export function splitEntryAt(t, offset) {
+  checkOffset(t, offset);
+  const s = tableStarts(t);
+  const i = frameIndexAt(t, offset);          // -1 only when offset === total
+  if (i < 0 || s[i] === offset) return t;
+  const a = { ...t[i], durationTicks: offset - s[i] };
+  const b = { ...t[i], durationTicks: s[i + 1] - offset };
+  return [...t.slice(0, i), a, b, ...t.slice(i + 1)];
+}
+
+// Split at both ends; entries i..j-1 of `u` are exactly the span.
+function isolate(t, from, to) {
+  if (!(Number.isInteger(from) && Number.isInteger(to) && from < to)) throw new RangeError(`bad span ${from}..${to}`);
+  checkOffset(t, from); checkOffset(t, to);
+  const u = splitEntryAt(splitEntryAt(t, from), to);
+  const s = tableStarts(u);
+  return { u, i: s.indexOf(from), j: s.indexOf(to) };
+}
+
+// Clear: entries in the span become blank holds (sourceFrame null); durations and boundaries kept.
+export function clearSpan(t, from, to) {
+  const { u, i, j } = isolate(t, from, to);
+  return u.map((f, k) => (k >= i && k < j ? { ...f, sourceFrame: null } : f));
+}
+
+// Remove: entries in the span are deleted; the table closes up (shorter by to-from).
+export function removeSpan(t, from, to) {
+  const { u, i, j } = isolate(t, from, to);
+  const out = [...u.slice(0, i), ...u.slice(j)];
+  if (!out.length) throw new RangeError('cannot remove every frame');
+  return out;
+}
+
+// Absorb: entries in the span are deleted and the neighbour's hold grows to cover them.
+// Total duration unchanged. Throws if there is no frame on the requested side.
+export function absorbSpan(t, from, to, into = 'previous') {
+  if (into !== 'previous' && into !== 'next') throw new RangeError(`into must be 'previous' or 'next', got ${into}`);
+  const { u, i, j } = isolate(t, from, to);
+  const s = tableStarts(u);
+  const gone = s[j] - s[i];
+  const out = [...u.slice(0, i), ...u.slice(j)];
+  const k = into === 'previous' ? i - 1 : i;     // index in `out` of the receiving entry
+  if (k < 0 || k >= out.length) throw new RangeError(`no frame ${into === 'previous' ? 'before' : 'after'} the span`);
+  out[k] = { ...out[k], durationTicks: out[k].durationTicks + gone };
+  return out;
+}

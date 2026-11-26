@@ -63,7 +63,7 @@ await test('layer order, offsets, alpha (tick 12)', async () => {
   assert.deepEqual(ctx.ops, [
     ['clear', 0, 0, 100, 50],
     ['img', 'H1:0', 1, 2, 1],
-    ['rect', '#f00', 3, 4, 5, 6, 0.5],
+    ['rect', '#f00', 3, 4, 5, 6, Math.round(0.5 * 255) / 255],
     ['img', 'text:hi', 18, 27, 1],
   ]);
   assert.deepEqual(r, { missing: [], outOfRange: [] });
@@ -135,7 +135,7 @@ await test('alpha 0 clips are skipped', async () => {
 await test('reduced scale', async () => {
   const ctx = fakeCtx();
   await renderFrame(ctx, proj(), 40, fakeEnv(), { scale: 0.5 });
-  assert.deepEqual(ctx.ops, [['clear', 0, 0, 50, 25], ['rect', '#f00', 2, 2, 3, 3, 0.5]]);
+  assert.deepEqual(ctx.ops, [['clear', 0, 0, 50, 25], ['rect', '#f00', 2, 2, 3, 3, Math.round(0.5 * 255) / 255]]);
 });
 
 await test('rasterKey ignores position/time/alpha, tracks content', () => {

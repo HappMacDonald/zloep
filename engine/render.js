@@ -35,10 +35,10 @@ export function rasterKey(clip) {
   return canonical(o);
 }
 
-/** sourceFrame shown `rel` ticks into a sequence clip, or -1 if outside the table. */
+/** sourceFrame shown `rel` ticks into a sequence clip, or -1 if outside the table or a blank hold. */
 export function sequenceFrameAt(clip, rel) {
   const i = frameIndexAt(clip.frames, rel);
-  return i < 0 ? -1 : clip.frames[i].sourceFrame;
+  return i < 0 ? -1 : (clip.frames[i].sourceFrame ?? -1);
 }
 
 /** Which clips draw at `tick`, in layer order (array order, last = top). No I/O. */
@@ -62,6 +62,8 @@ export function planLayers(project, tick) {
       } else if (clip.kind === 'rect') {
         if (!(clip.width > 0 && clip.height > 0)) continue;
         items.push({ type: 'rect', clip });
+      } else if (clip.kind === 'image') {
+        items.push({ type: 'frame', clip, hash: clip.mediaHash, index: 0 });
       }
     }
   }
@@ -157,7 +159,7 @@ export function drawFrame(ctx, prepared, { width, height, scale = 1 }) {
   const S = v => Math.round(v * scale);
   ctx.clearRect(0, 0, S(width), S(height));
   for (const L of prepared.layers) {
-    ctx.globalAlpha = L.alpha;
+    ctx.globalAlpha = Math.round(L.alpha * 255) / 255;   // whole 1/255 steps: CPU/GPU rect rounding agrees
     if (L.rect) {
       const r = L.rect;
       ctx.fillStyle = r.fill;

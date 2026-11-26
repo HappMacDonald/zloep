@@ -51,7 +51,7 @@ const handlers = {
 
   removeMedia(p, { sha256 }) {
     need(p.media.some(m => m.sha256 === sha256), 'media not in manifest');
-    need(!p.clips.some(c => c.kind === 'sequence' && c.mediaHash === sha256), 'media is still referenced by a clip');
+    need(!p.clips.some(c => c.mediaHash === sha256), 'media is still referenced by a clip');
     return [{ ...p, media: p.media.filter(m => m.sha256 !== sha256) }];
   },
 
@@ -63,7 +63,8 @@ const handlers = {
     need(outOfRange === 'flag' || outOfRange === 'clamp', "outOfRange must be 'flag' or 'clamp'");
     const to = entry.sha256, max = entry.frameCount - 1;
     const clips = p.clips.map(c => {
-      if (c.kind !== 'sequence' || c.mediaHash !== from) return c;
+      if (c.mediaHash !== from) return c;                         // sequence and image clips (text/rect have none)
+      if (c.kind !== 'sequence') return { ...c, mediaHash: to };  // images have no frame table to clamp
       const frames = outOfRange === 'clamp'
         ? c.frames.map(f => f.sourceFrame > max ? { ...f, sourceFrame: max } : f)
         : c.frames;
@@ -119,21 +120,9 @@ const handlers = {
   splitClip(p, { id, at }) {
     const c = findClip(p, id);
     need(Number.isInteger(at) && at > c.start && at < clipEnd(c), `split point must be strictly inside the clip (${c.start}..${clipEnd(c)})`);
-    let left, right;
-    if (c.kind === 'sequence') {
-      const off = at - c.start, starts = tableStarts(c.frames), i = frameIndexAt(c.frames, off);
-      let lf, rf;
-      if (starts[i] === off) { lf = c.frames.slice(0, i); rf = c.frames.slice(i); }
-      else {
-        const a = { ...c.frames[i], durationTicks: off - starts[i] };
-        const b = { ...c.frames[i], durationTicks: starts[i + 1] - off };
-        lf = [...c.frames.slice(0, i), a]; rf = [b, ...c.frames.slice(i + 1)];
-      }
-      left = { ...c, frames: lf }; right = { ...clone(c), frames: rf, start: at };
-    } else {
-      left = { ...c, duration: at - c.start };
-      right = { ...clone(c), start: at, duration: clipEnd(c) - at };
-    }
+    need(c.kind !== 'sequence', 'sequence clips are not split in this version; edit their frames instead');
+    const left = { ...c, duration: at - c.start };
+    const right = { ...clone(c), start: at, duration: clipEnd(c) - at };
     const { id: rid, idSeq } = allocId(p);
     right.id = rid;
     const idx = p.clips.findIndex(x => x.id === id);

@@ -48,25 +48,10 @@ test('replaceClip, removeClip, reorderClip', () => {
   assert.throws(() => apply(p, { type: 'replaceClip', id: 'c2', clip: textClip({ duration: 40 }) }), CommandError);
 });
 
-test('splitClip inside a long hold divides the entry', () => {
-  const p = mk([25, 1], [still('aa', 1, 200)]);
-  const r = run(p, { type: 'splitClip', id: 'c1', at: 50 });
-  assert.deepEqual(r.result, { leftId: 'c1', rightId: 'c2' });
-  const [l, rt] = r.project.clips;
-  assert.deepEqual(l.frames, [{ sourceFrame: 0, durationTicks: 50 }]);
-  assert.deepEqual(rt.frames, [{ sourceFrame: 0, durationTicks: 150 }]);
-  assert.equal(rt.start, 50);
-  assert.deepEqual(durs(r.project), durs(p));                    // output unchanged by a split
-});
-
-test('splitClip at a frame boundary, layer order preserved', () => {
-  const p = mk([25, 1], [still('aa', 3, 40), rectClip({ duration: 40, width: 5, height: 5 })]);
-  const q = apply(p, { type: 'splitClip', id: 'c1', at: 80 });
-  assert.deepEqual(ids(q), ['c1', 'c3', 'c2']);
-  assert.equal(q.clips[0].frames.length, 2);
-  assert.deepEqual(q.clips[1].frames, [{ sourceFrame: 2, durationTicks: 40 }]);
-  assert.equal(q.clips[1].start, 80);
-  assert.deepEqual(durs(q), durs(p));
+test('splitClip on a sequence is rejected (singleton backbone)', () => {
+  const p = mk([25, 1], [still('aa', 3, 40)]);
+  for (const at of [50, 40])
+    assert.throws(() => apply(p, { type: 'splitClip', id: 'c1', at }), CommandError);
 });
 
 test('splitClip on a generated clip', () => {
@@ -127,7 +112,7 @@ test('rebindMedia: clamp vs flag', () => {
 
 test('setSettings', () => {
   const p = mk();
-  assert.deepEqual(apply(p, { type: 'setSettings', patch: { output: { loop: 3 } } }).settings.output, { loop: 3, minDelayMs: 0, keyframeInterval: 0 });
+  assert.deepEqual(apply(p, { type: 'setSettings', patch: { output: { loop: 3 } } }).settings.output, { loop: 3, minDelayMs: 15, keyframeInterval: 0 });
   assert.deepEqual(apply(p, { type: 'setSettings', patch: { dilation: [2, 1] } }).settings.dilation, [2, 1]);
   assert.deepEqual(apply(p, { type: 'setSettings', patch: { crop: { x: 10, y: 10, width: 50, height: 50 } } }).settings.crop, { x: 10, y: 10, width: 50, height: 50 });
   assert.throws(() => apply(p, { type: 'setSettings', patch: { tickRate: 5 } }), CommandError);

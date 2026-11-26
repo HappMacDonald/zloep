@@ -1,0 +1,204 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zloep: min-delay measurement</title>
+<style>
+  body{font:14px system-ui,sans-serif;margin:16px;background:#222;color:#ddd}
+  button{font:inherit;padding:6px 14px}
+  table{border-collapse:collapse;margin:12px 0}
+  td,th{border:1px solid #555;padding:4px 8px;text-align:left;white-space:nowrap}
+  .OK{color:#6d6}.bad{color:#f96}.STUCK{color:#f55;font-weight:bold}
+  pre{background:#111;padding:8px;max-height:260px;overflow:auto}
+  #sw{image-rendering:pixelated;border:2px solid #888;vertical-align:middle}
+</style>
+<h2>Min-delay measurement</h2>
+<p>Keep this tab <b>in the foreground and visible</b> while it runs (about 30 s). rAF and image animation pause in background tabs.</p>
+<div id="env"></div>
+<p><img id="sw" width="96" height="96" alt=""> <button id="go">Run all</button> <span id="state"></span></p>
+<table id="tbl"></table>
+<pre id="log"></pre>
+
+<script type="module">
+import {checkEnv} from '../lib/env.js';
+
+const N = 64, W = 16, H = 16, DUR = 2500, WARM = 300;
+const ROWS = [100, 40, 20, 16, 15, 10, 5, 2, 1];   // first row is the control
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = s => { $('log').textContent += s + '\n'; };
+
+// ---------- palette ----------
+function hsl2rgb(h, s, l) {
+  const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+}
+const pal = Array.from({length: N}, (_, i) => hsl2rgb(i * 360 / N, 0.9, i % 2 ? 0.35 : 0.65));
+function classify(d) {
+  let best = -1, bd = 1e9;
+  for (let i = 0; i < N; i++) {
+    const p = pal[i], dist = Math.abs(p[0]-d[0]) + Math.abs(p[1]-d[1]) + Math.abs(p[2]-d[2]);
+    if (dist < bd) { bd = dist; best = i; }
+  }
+  return bd <= 6 ? best : -1;
+}
+
+// ---------- tiny lossless animated-WebP builder ----------
+function vp8lChunk(b) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let p = 12;
+  while (p + 8 <= b.length) {
+    const id = String.fromCharCode(...b.subarray(p, p + 4));
+    const sz = dv.getUint32(p + 4, true), end = p + 8 + sz + (sz & 1);
+    if (id === 'VP8L') return b.slice(p, end);
+    p = end;
+  }
+  throw new Error('toBlob output has no VP8L chunk (not lossless?)');
+}
+let frameChunks = null;
+async function makeFrameChunks() {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const out = [];
+  for (const [r, g, b] of pal) {
+    x.fillStyle = `rgb(${r},${g},${b})`; x.fillRect(0, 0, W, H);
+    const blob = await new Promise(res => c.toBlob(res, 'image/webp', 1.0));
+    out.push(vp8lChunk(new Uint8Array(await blob.arrayBuffer())));
+  }
+  return out;
+}
+const u24 = v => [v & 255, (v >> 8) & 255, (v >> 16) & 255];
+function chunk(id, payload) {
+  const o = new Uint8Array(8 + payload.length + (payload.length & 1));
+  for (let i = 0; i < 4; i++) o[i] = id.charCodeAt(i);
+  new DataView(o.buffer).setUint32(4, payload.length, true);
+  o.set(payload, 8);
+  return o;
+}
+function cat(arrs) {
+  const o = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0));
+  let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; }
+  return o;
+}
+function mux(durMs) {
+  const vp8x = chunk('VP8X', new Uint8Array([0x02, 0, 0, 0, ...u24(W - 1), ...u24(H - 1)]));
+  const anim = chunk('ANIM', new Uint8Array(6));                       // bg 0, loop 0 = infinite
+  const frames = frameChunks.map(fc => chunk('ANMF', cat([
+    new Uint8Array([0,0,0, 0,0,0, ...u24(W - 1), ...u24(H - 1), ...u24(durMs), 0x02]), // no-blend, dispose none
+    fc])));
+  const body = cat([new TextEncoder().encode('WEBP'), vp8x, anim, ...frames]);
+  const head = new Uint8Array(8);
+  head.set(new TextEncoder().encode('RIFF'), 0);
+  new DataView(head.buffer).setUint32(4, body.length, true);
+  return cat([head, body]);
+}
+
+// ---------- decoder check ----------
+async function decoderInfo(bytes) {
+  const d = new ImageDecoder({data: bytes.buffer, type: 'image/webp'});
+  await d.tracks.ready; await d.completed;
+  const n = d.tracks.selectedTrack.frameCount, durs = [];
+  for (let i = 0; i < Math.min(n, 4); i++) {
+    const {image} = await d.decode({frameIndex: i});
+    durs.push(image.duration / 1000); image.close();
+  }
+  d.close();
+  return {frameCount: n, durMs: durs};
+}
+
+// ---------- sampling analysis ----------
+function analyse(samples) {
+  const unknown = samples.filter(s => s[1] < 0).length;
+  const s = samples.filter(x => x[1] >= 0).sort((a, b) => a[0] - b[0]);
+  let total = 0, changed = 0, maxStep = 0;
+  const seen = new Set();
+  for (let i = 0; i < s.length; i++) {
+    seen.add(s[i][1]);
+    if (!i) continue;
+    let d = ((s[i][1] - s[i-1][1]) % N + N) % N;
+    if (d > N / 2) d -= N;
+    if (d) changed++;
+    total += d; maxStep = Math.max(maxStep, Math.abs(d));
+  }
+  const span = s.length > 1 ? s[s.length-1][0] - s[0][0] : 0;
+  return {n: samples.length, unknown, distinct: seen.size, changed, total, maxStep,
+          eff: total > 0 ? span / total : null};
+}
+function verdict(req, r) {
+  if (r.distinct <= 1) return ['STUCK', 'STUCK'];
+  if (r.eff == null) return ['no net advance', 'bad'];
+  const q = r.eff / req;
+  const alias = r.maxStep >= N / 2 - 2 ? ' (aliasing risk)' : '';
+  if (q < 0.85) return ['FASTER' + alias, 'bad'];
+  if (q <= 1.15) return ['OK' + alias, 'OK'];
+  return ['SLOWER (clamped?)' + alias, 'bad'];
+}
+const fmt = (req, r) => {
+  const [v, cls] = verdict(req, r);
+  return {html: `${r.changed} chg, ${r.total} steps, ` +
+    `${r.eff == null ? '-' : r.eff.toFixed(1) + ' ms/fr'}, ${r.unknown} unk → <span class="${cls}">${v}</span>`,
+    stuck: v === 'STUCK'};
+};
+
+// ---------- one row ----------
+const img = $('sw');
+const ctxA = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+const ctxB = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+const rafIntervals = [];
+
+async function measure(req) {
+  const bytes = mux(req);
+  const dec = await decoderInfo(bytes);
+  const url = URL.createObjectURL(new Blob([bytes], {type: 'image/webp'}));
+  img.src = url; await img.decode(); await sleep(WARM);
+  const A = [], B = [], pend = [];
+  const t0 = performance.now();
+  let lastTs = 0;
+  await new Promise(res => {
+    function tick(ts) {
+      if (lastTs) rafIntervals.push(ts - lastTs);
+      lastTs = ts;
+      const now = performance.now();
+      if (now - t0 > DUR) return res();
+      ctxA.clearRect(0, 0, W, H);
+      ctxA.drawImage(img, 0, 0, W, H);
+      A.push([now, classify(ctxA.getImageData(8, 8, 1, 1).data)]);
+      pend.push(createImageBitmap(img).then(bm => {
+        ctxB.clearRect(0, 0, W, H); ctxB.drawImage(bm, 0, 0, W, H);
+        B.push([now, classify(ctxB.getImageData(8, 8, 1, 1).data)]); bm.close();
+      }).catch(e => log('createImageBitmap failed: ' + e)));
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  });
+  await Promise.all(pend);
+  log(`row ${req}: A colours seen [${[...new Set(A.map(s => s[1]))]}], B [${[...new Set(B.map(s => s[1]))]}]`);
+  return {req, dec, A: analyse(A), B: analyse(B)};
+}
+
+// ---------- main ----------
+const env = checkEnv();
+$('env').textContent = env.ok ? 'env ok' : 'ENV PROBLEMS: ' + env.problems.join('; ');
+if (!env.ok) $('go').disabled = true;
+
+$('go').onclick = async () => {
+  $('go').disabled = true; $('log').textContent = '';
+  const tbl = $('tbl');
+  tbl.innerHTML = '<tr><th>requested ms<th>frames<th>decoder durations (ms, first 4)<th>verdict</tr>';
+  frameChunks = await makeFrameChunks();
+  const results = [];
+  for (const req of ROWS) {                       // phase 1: decoder only, fast
+    try {
+      const dec = await decoderInfo(mux(req));
+      const ok = dec.durMs.every(d => Math.abs(d - req) < 0.5);
+      results.push({req, dec});
+      tbl.insertAdjacentHTML('beforeend',
+        `<tr><td>${req}<td>${dec.frameCount}<td>${dec.durMs.join(', ')}<td><span class="${ok ? 'OK' : 'bad'}">${ok ? 'honoured' : 'CHANGED'}</span></tr>`);
+    } catch (e) { log(`decoder row ${req} failed: ${e.stack || e}`); }
+  }
+  $('state').textContent = 'phase 2: one 100 ms <img> sample, to see which frame drawImage returns…';
+  const r = await measure(100);                   // phase 2: sampling probe, one row only
+  log(JSON.stringify({decoder: results, probe100: {A: r.A, B: r.B}}));
+  $('state').textContent = 'done';
+  $('go').disabled = false;
+};
+</script>
