@@ -14,7 +14,8 @@ canvas { background: repeating-conic-gradient(#555 0 25%, #444 0 50%) 0 0 / 16px
 .dim { color: #888; }
 .pos { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .info { padding: 4px 12px; color: #aaa; }
-.timeline { margin: 4px 12px; user-select: none; touch-action: none; }
+.timeline { margin: 4px 12px; user-select: none; touch-action: none; overflow-x: auto; overflow-y: hidden; }
+.tl-body { min-width: 100%; }
 .tl-body { position: relative; background: #1b1b1b; border: 1px solid #444; cursor: ew-resize; }
 .tl-ruler { position: relative; height: 22px; background: #262626; border-bottom: 1px solid #444; overflow: hidden; }
 .tl-mark { position: absolute; top: 0; bottom: 0; border-left: 1px solid #777; }
@@ -30,5 +31,11 @@ canvas { background: repeating-conic-gradient(#555 0 25%, #444 0 50%) 0 0 / 16px
 .tl-bar.rect { background: #7a5a2f; }
 .tl-bar.image { background: #6a3f8a; }
 .tl-bar.selected { outline: 2px solid #fff; outline-offset: -1px; }
+.tl-bar { cursor: grab; }
+.tl-bar.sequence { cursor: ew-resize; }
+.tl-h { position: absolute; top: 0; bottom: 0; width: min(6px, 33%); cursor: ew-resize; }
+.tl-h.lft { left: 0; }
+.tl-h.rgt { right: 0; }
+.tl-h:hover { background: rgba(255,255,255,.35); }
 .tl-playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #f55;
   pointer-events: none; z-index: 2; }

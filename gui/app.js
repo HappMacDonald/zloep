@@ -9,7 +9,8 @@ import { createTimeline } from './timeline.js';
 import { msForTick } from './clock.js';
 import { projectDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
-import { addCaption, addRect } from '../tools/clips.js';
+import { addCaption, addRect, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
+import { splitFrame } from '../tools/sequence.js';
 
 const envInfo = checkEnv();
 const session = createSession();
@@ -30,7 +31,7 @@ const playback = createPlayback({
   onTick: t => { preview.show(t); timeline.setPlayhead(t); updateTransport(); },
   onState: () => updateTransport(),
 });
-const timeline = createTimeline({ getProject, selection, playback });
+const timeline = createTimeline({ history, selection, playback });
 
 // ---- skeleton ----
 const fileInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
@@ -40,6 +41,10 @@ const capBtn = h('button', { onClick: () => addOverlay('caption') }, 'Add captio
 const rectBtn = h('button', { onClick: () => addOverlay('rect') }, 'Add rect');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
+const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
+const delBtn = h('button', { onClick: () => deleteSelected() }, 'Delete');
+const raiseBtn = h('button', { onClick: () => moveSelected('raise') }, 'Raise');
+const lowerBtn = h('button', { onClick: () => moveSelected('lower') }, 'Lower');
 const envText = h('span', { class: 'env' });
 const status = h('span', { class: 'status' });
 const renderStatus = h('span', { class: 'status dim' });
@@ -55,6 +60,7 @@ document.getElementById('app').append(
   h('div', { class: 'stage' }, canvas, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel),
   timeline.el,
+  h('div', { class: 'bar' }, splitBtn, delBtn, raiseBtn, lowerBtn),
   h('div', { class: 'bar' }, status, renderStatus),
   info,
 );
@@ -80,13 +86,26 @@ function updateDoc() {
   setClass(empty, 'hidden', hasSeq);
 }
 
+// Edit buttons follow the selection and the layer position of the selected clip.
+function updateEdit() {
+  const p = getProject();
+  const i = selection.id === null ? -1 : p.clips.findIndex(c => c.id === selection.id);
+  const clip = i >= 0 ? p.clips[i] : null;
+  const overlay = !!clip && clip.kind !== 'sequence';
+  splitBtn.disabled = !clip;
+  delBtn.disabled = !overlay;
+  raiseBtn.disabled = !overlay || i === p.clips.length - 1;
+  lowerBtn.disabled = !overlay || i === 0 || p.clips[i - 1].kind === 'sequence';
+}
+
 history.subscribe(() => {
   playback.clamp();
   selection.reconcile(history.present);
-  updateDoc(); updateTransport();
+  updateDoc(); updateEdit(); updateTransport();
   timeline.update(getProject());
   preview.invalidate();
 });
+selection.subscribe(updateEdit);
 
 // ---- actions ----
 const say = msg => setText(status, msg);
@@ -102,6 +121,27 @@ function addOverlay(kind) {
   } catch (err) { say(String(err.message ?? err)); }
 }
 
+// Run a tool against the committed project as one undo step; errors go to the status line.
+function doTool(label, build) {
+  try { history.do(build(history.present), { label }); say(''); }
+  catch (err) { say(String(err.message ?? err)); }
+}
+const selectedClip = () => history.present.clips.find(c => c.id === selection.id) ?? null;
+
+function splitSelected() {
+  const c = selectedClip(); if (!c) return;
+  const tick = playback.tick;
+  doTool('Split', p => c.kind === 'sequence' ? splitFrame(p, { tick }) : splitAt(p, { tick, id: c.id }));
+}
+function deleteSelected() {
+  const c = selectedClip();
+  if (c && c.kind !== 'sequence') doTool('Delete clip', p => deleteClip(p, { id: c.id }));
+}
+function moveSelected(dir) {
+  const c = selectedClip();
+  if (c) doTool(dir === 'raise' ? 'Raise layer' : 'Lower layer', p => moveLayer(p, { id: c.id, dir }));
+}
+
 async function importFile(file) {
   if (importing || !envInfo.ok) return;
   importing = true; updateDoc();
@@ -113,6 +153,7 @@ async function importFile(file) {
       onProgress: (i, n) => say(`probing frame ${i}/${n}`),
     });
     playback.seek(0);
+    timeline.resetView();
     const s = history.present.settings;
     setText(info, `${entry.name} · ${entry.type} · ${entry.dimensions.join('×')} · ${entry.frameCount} frames · `
       + `fps ${s.fps.join('/')} (${fpsSource}) · tickRate ${s.tickRate}`);
@@ -131,7 +172,9 @@ addEventListener('keydown', e => {
   if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && key === 'y') { e.preventDefault(); redo(); }
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
-  else if (key === 'escape') selection.clear();
+  else if (!mod && key === 's') { e.preventDefault(); splitSelected(); }
+  else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteSelected(); }
+  else if (key === 'escape') { if (!timeline.cancelDrag()) selection.clear(); }
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
     const s = getProject().settings;
@@ -153,5 +196,5 @@ addEventListener('drop', e => {
 setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo.warnings.join('; ')})` : '')
   : 'ENV PROBLEMS: ' + envInfo.problems.join('; '));
 setClass(envText, 'bad', !envInfo.ok);
-updateDoc(); updateTransport(); timeline.update(getProject()); preview.invalidate();
+updateDoc(); updateEdit(); updateTransport(); timeline.update(getProject()); preview.invalidate();
 window.zloep = { session, history, playback, preview, selection, timeline };   // console handle for debugging

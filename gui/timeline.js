@@ -1,31 +1,44 @@
-// Timeline DOM: ruler, one keyed bar per clip (top row = topmost layer), playhead.
-// Built once; update() patches nodes in place. Positions are percentages of the visible tick range.
-// 2a: click/drag anywhere seeks; clicking a bar also selects it; clicking empty track space deselects.
+// Timeline DOM: scrolling track with zoom, ruler, keyed bars (top row = topmost layer), playhead.
+// Built once; update() patches nodes in place. Positions are percentages of the track body, whose
+// width is zoom*100% of the scroll container (zoom 1 = fit). Overlay bars drag (move/trim) via a
+// history drag session; the sequence bar only seeks. The range is frozen while a drag is active.
 import { h, setText, setClass, setStyle } from './dom.js';
 import { fitView, tickToFrac, fracToTick, timelineRows, rulerMarks } from './timeline-geom.js';
+import { DRAG_THRESHOLD_PX, pxToTicks, dragPatch } from './drag-math.js';
+import { clampZoom, maxZoomFor, wheelZoom, anchoredScroll } from './zoom.js';
 import { msForTick } from './clock.js';
+import { snapTick, frameTicks } from '../engine/time.js';
 
+const HEADROOM = 0.1;
 const pct = f => `${+(f * 100).toFixed(4)}%`;   // number -> string drops trailing zeros, matching browser serialization
+const LABELS = { move: 'Move clip', 'trim-start': 'Trim clip start', 'trim-end': 'Trim clip end' };
 
-export function createTimeline({ getProject, selection, playback }) {
+export function createTimeline({ history, selection, playback }) {
   const ruler = h('div', { class: 'tl-ruler' });
   const tracks = h('div', { class: 'tl-tracks' });
   const playhead = h('div', { class: 'tl-playhead' });
   const body = h('div', { class: 'tl-body' }, ruler, tracks, playhead);
-  const el = h('div', { class: 'timeline hidden' }, body);
+  const el = h('div', { class: 'timeline hidden' }, body);   // the scroll container
 
-  let view = { from: 0, to: 1 }, tick = 0, order = '';
+  let view = { from: 0, to: 1 }, settings = null, tick = 0, order = '', rulerKey = '';
+  let zoom = 1, maxZoom = 1, frozen = null;
   const rowEls = new Map();   // clip id -> {row, bar, label}
   const markEls = [];         // ruler marks, keyed by index
 
   function makeRow(r) {
-    const label = h('span', { class: 'l' });
-    const bar = h('div', { class: `tl-bar ${r.kind}`, dataset: { id: r.id } }, h('span', { class: 'k' }, r.kind), label);
+    const label = h('span', { class: 'lbl' });
+    const kids = [h('span', { class: 'k' }, r.kind), label];
+    if (r.kind !== 'sequence') kids.unshift(h('span', { class: 'tl-h lft' })), kids.push(h('span', { class: 'tl-h rgt' }));
+    const bar = h('div', { class: `tl-bar ${r.kind}`, dataset: { id: r.id } }, kids);
     return { row: h('div', { class: 'tl-row' }, bar), bar, label };
   }
 
-  function patchRuler(settings) {
-    const marks = rulerMarks(settings, view);
+  function patchRuler() {
+    if (!settings) return;
+    const key = `${view.to}|${zoom}|${settings.tickRate}|${settings.dilation}`;
+    if (key === rulerKey) return;                       // only when range or zoom changed
+    rulerKey = key;
+    const marks = rulerMarks(settings, view, Math.max(2, Math.round(10 * zoom)));
     while (markEls.length < marks.length) {
       const m = h('div', { class: 'tl-mark' }, h('span'));
       markEls.push(m); ruler.append(m);
@@ -63,39 +76,119 @@ export function createTimeline({ getProject, selection, playback }) {
 
   function setPlayhead(t) {
     tick = t;
-    setStyle(playhead, 'left', pct(tickToFrac(view, t)));
+    const f = tickToFrac(view, t);
+    setStyle(playhead, 'left', pct(f));
+    if (playback.playing && zoom > 1 && mode === null) {      // keep the playhead on screen while playing
+      const x = f * zoom * el.clientWidth;
+      if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x - el.clientWidth * 0.1);
+    }
   }
 
   function update(project) {
     setClass(el, 'hidden', project.clips.length === 0);
-    view = fitView(project);
-    patchRuler(project.settings);
+    settings = project.settings;
+    view = frozen ?? fitView(project, HEADROOM);
+    maxZoom = maxZoomFor(view.to, frameTicks(settings.tickRate, settings.fps));
+    if (zoom > maxZoom) zoom = maxZoom;
+    setStyle(body, 'width', pct(zoom));
+    patchRuler();
     patchRows(project);
     setPlayhead(tick);
   }
 
-  // ---- pointer: press-drag seeks (pausing playback) ----
-  let dragging = false;
+  // Back to fit-to-width (used after Import: new document).
+  function resetView() {
+    zoom = 1; setStyle(body, 'width', pct(zoom)); patchRuler(); el.scrollLeft = 0;
+  }
+
+  // ---- zoom: Ctrl+wheel around the pointer; Shift+wheel / scrollbar pan natively ----
+  function setZoom(next, clientX) {
+    const nz = clampZoom(next, maxZoom);
+    if (Math.abs(nz - zoom) < 1e-9) return;
+    const r = body.getBoundingClientRect(), c = el.getBoundingClientRect();
+    const anchorFrac = (clientX - r.left) / r.width, anchorPx = clientX - c.left;
+    zoom = nz;
+    setStyle(body, 'width', pct(zoom));
+    patchRuler();
+    el.scrollLeft = anchoredScroll({ anchorFrac, anchorPx, zoom, clientWidth: el.clientWidth });
+  }
+  el.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;               // plain and shift wheel stay native
+    e.preventDefault();                   // otherwise Chrome zooms the page
+    setZoom(wheelZoom(zoom, e.deltaY, maxZoom), e.clientX);
+  }, { passive: false });
+
+  // ---- pointer: null | 'seek' | 'pending' (overlay pressed, not yet moved) | 'drag' ----
+  let mode = null, press = null, session = null;
+
   function seekFromEvent(e) {
     const r = body.getBoundingClientRect();
     playback.pause();
     playback.seek(fracToTick(view, (e.clientX - r.left) / r.width));   // seek clamps to 0..duration-1
   }
+
+  function dragTo(e) {
+    const r = body.getBoundingClientRect();
+    const s = history.present.settings;                                  // present == base during a drag
+    const dTicks = pxToTicks(view, e.clientX - press.startX, r.width);
+    const snapTo = e.altKey ? null : t => snapTick(t, s.tickRate, s.fps);
+    const minDuration = e.altKey ? 1 : Math.max(1, Math.round(frameTicks(s.tickRate, s.fps)));
+    const patch = dragPatch(press.mode, press.orig, dTicks, { snapTo, min: 0, max: view.to, minDuration });
+    try { session.update({ type: 'patchClip', id: press.id, patch }); }
+    catch (err) { /* invalid intermediate state: keep the last good preview */ }
+  }
+
+  function endPointer(commit) {
+    if (mode === 'drag') {
+      const s = session;
+      session = null; frozen = null; mode = null; press = null;   // unfreeze first so the commit refits
+      commit ? s.commit() : s.cancel();
+      return;
+    }
+    mode = null; press = null;
+  }
+
   body.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    const bar = e.target.closest('.tl-bar');
-    if (bar) selection.select(bar.dataset.id);
-    else if (!e.target.closest('.tl-ruler')) selection.clear();
-    dragging = true;
+    const barEl = e.target.closest('.tl-bar');
+    const clip = barEl && history.present.clips.find(c => c.id === barEl.dataset.id);
     body.setPointerCapture(e.pointerId);
+    if (clip && clip.kind !== 'sequence') {
+      selection.select(clip.id);
+      const t = e.target.classList;
+      press = {
+        id: clip.id, startX: e.clientX, orig: { start: clip.start, duration: clip.duration },
+        mode: t.contains('lft') ? 'trim-start' : t.contains('rgt') ? 'trim-end' : 'move',
+      };
+      mode = 'pending';
+      return;
+    }
+    if (clip) selection.select(clip.id);                     // the sequence: select, then seek
+    else if (!e.target.closest('.tl-ruler')) selection.clear();
+    mode = 'seek';
     seekFromEvent(e);
   });
-  body.addEventListener('pointermove', e => { if (dragging) seekFromEvent(e); });
-  const stop = () => { dragging = false; };
-  body.addEventListener('pointerup', stop);
-  body.addEventListener('pointercancel', stop);
+  body.addEventListener('pointermove', e => {
+    if (mode === 'seek') { seekFromEvent(e); return; }
+    if (mode === 'pending') {
+      if (Math.abs(e.clientX - press.startX) < DRAG_THRESHOLD_PX) return;
+      session = history.beginDrag(LABELS[press.mode]);
+      frozen = view;
+      mode = 'drag';
+    }
+    if (mode === 'drag') dragTo(e);
+  });
+  body.addEventListener('pointerup', () => endPointer(true));
+  body.addEventListener('pointercancel', () => endPointer(false));
+
+  // Escape: cancels a drag in progress; returns true if it did.
+  function cancelDrag() {
+    if (mode === 'drag') { endPointer(false); return true; }
+    if (mode === 'pending') { mode = null; press = null; return true; }
+    return false;
+  }
 
   selection.subscribe(updateSelection);
 
-  return { el, update, setPlayhead };
+  return { el, update, setPlayhead, resetView, cancelDrag };
 }
