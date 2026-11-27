@@ -144,11 +144,22 @@ const say = msg => setText(status, msg);
 const undo = () => { if (history.canUndo) history.undo(); };
 const redo = () => { if (history.canRedo) history.redo(); };
 
+// Run an "add" command, then select the clip it created (found by diffing ids, so it doesn't depend
+// on the command's result shape). One guard check covers both steps.
+function doAdd(label, cmd) {
+  guard.run(() => {
+    const known = new Set(history.present.clips.map(c => c.id));
+    history.do(cmd, { label });
+    const fresh = history.present.clips.filter(c => !known.has(c.id));
+    if (fresh.length === 1) selection.select(fresh[0].id);
+  });
+}
+
 function addOverlay(kind) {
   try {
     const p = history.present, tick = playback.tick;
     const cmd = kind === 'caption' ? addCaption(p, { tick }) : addRect(p, { tick });
-    history.do(cmd, { label: kind === 'caption' ? 'Add caption' : 'Add rect' });
+    doAdd(kind === 'caption' ? 'Add caption' : 'Add rect', cmd);
     say('');
   } catch (err) { say(String(err.message ?? err)); }
 }
@@ -175,7 +186,7 @@ async function addImageFile(file) {
     if (p.media.some(m => m.sha256 === entry.sha256)) {
       cmd = { ...cmd, commands: cmd.commands.filter(c => c.type !== 'addMedia') };
     }
-    history.do(cmd, { label: 'Add image' });
+    doAdd('Add image', cmd);
     say(guard.pending ? '' : `added ${entry.name} (${entry.dimensions.join('×')})`);
   } catch (err) { console.error(err); say('add image failed: ' + String(err.message ?? err)); }
   finally { importing = false; updateDoc(); }
