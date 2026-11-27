@@ -6,7 +6,7 @@ import { createPreview } from './preview.js';
 import { createPlayback } from './playback.js';
 import { createSelection } from './selection.js';
 import { createTimeline } from './timeline.js';
-import { msForTick } from './clock.js';
+import { msForTick, stepTick } from './clock.js';
 import { projectDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
@@ -178,9 +178,13 @@ addEventListener('keydown', e => {
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
     const s = getProject().settings;
-    const step = Math.max(1, Math.round(frameTicks(s.tickRate, s.fps)));
     playback.pause();
-    playback.seek(playback.tick + (key === 'arrowleft' ? -step : step));
+    playback.seek(stepTick(playback.tick, frameTicks(s.tickRate, s.fps), key === 'arrowleft' ? -1 : 1));
+  }
+  else if (key === 'home' || key === 'end') {
+    e.preventDefault();
+    playback.pause();
+    playback.seek(key === 'home' ? 0 : projectDuration(getProject()) - 1);
   }
 });
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createProject } from '../engine/project.js';
-import { tickAtMs, msForTick } from '../gui/clock.js';
+import { tickAtMs, msForTick, stepTick } from '../gui/clock.js';
 
 let passed = 0;
 function t(name, fn) { fn(); passed++; console.log('ok ' + name); }
@@ -27,6 +27,15 @@ t('tickAtMs clamps negative time and handles zero duration', () => {
 t('msForTick round-trips through tickAtMs at dilation 1', () => {
   for (const tk of [0, 1, 333, 999]) assert.equal(tickAtMs(s, msForTick(s, tk), 1000), tk);
   assert.equal(msForTick(s, -5), 0);
+});
+
+t('stepTick lands on the grid in both directions', () => {
+  assert.equal(stepTick(103, 50, 1), 150);
+  assert.equal(stepTick(100, 50, 1), 150);
+  assert.equal(stepTick(103, 50, -1), 100);
+  assert.equal(stepTick(100, 50, -1), 50);
+  assert.equal(stepTick(20, 50, -1), 0);
+  assert.equal(stepTick(0, 50, -1), 0);
 });
 
 console.log(`${passed} passed`);

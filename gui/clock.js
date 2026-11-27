@@ -12,3 +12,9 @@ export function tickAtMs(settings, ms, duration) {
 export function msForTick(settings, tick) {
   return ticksToMs(Math.max(0, tick), settings.tickRate, settings.dilation);
 }
+
+// Next grid tick strictly beyond `tick` in direction dir (+1 / -1); the grid is multiples of `frame` ticks.
+export function stepTick(tick, frame, dir) {
+  const f = Math.max(1, Math.round(frame));
+  return dir > 0 ? (Math.floor(tick / f) + 1) * f : Math.max(0, (Math.ceil(tick / f) - 1) * f);
+}
