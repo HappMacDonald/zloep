@@ -3,8 +3,10 @@
 import { clipEnd, projectDuration } from '../engine/project.js';
 import { msToTicks, ticksToMs } from '../engine/time.js';
 
-export function fitView(project) {
-  return { from: 0, to: Math.max(1, projectDuration(project)) };
+// headroom: extra fraction of the project length shown beyond its end (room to drag an outro into).
+export function fitView(project, headroom = 0) {
+  const d = projectDuration(project);
+  return { from: 0, to: Math.max(1, d + Math.round(d * headroom)) };
 }
 
 export const tickToFrac = (view, tick) => (tick - view.from) / (view.to - view.from);

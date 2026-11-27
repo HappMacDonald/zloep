@@ -24,6 +24,11 @@ t('fitView covers the project, minimum 1 tick', () => {
   assert.deepEqual(fitView(proj()), { from: 0, to: 1000 });
 });
 
+t('fitView adds headroom beyond the project end', () => {
+  assert.deepEqual(fitView(proj(), 0.1), { from: 0, to: 1100 });
+  assert.deepEqual(fitView(createProject({ width: 10, height: 10 }), 0.1), { from: 0, to: 1 });
+});
+
 t('tickToFrac / fracToTick are inverse and unclamped', () => {
   const v = { from: 0, to: 1000 };
   assert.equal(tickToFrac(v, 250), 0.25);

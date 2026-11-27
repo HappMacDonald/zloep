@@ -115,3 +115,16 @@ export function deleteClip(project, { id } = {}) {
   if (c.kind === 'sequence') throw new ToolError('the sequence cannot be deleted; use the span tools on its frames');
   return { type: 'batch', commands: pruneOrphans(project, [{ type: 'removeClip', id }]) };
 }
+
+// Move an overlay one step up or down the layer stack (array order; last is topmost).
+// The sequence stays at the bottom: it cannot be moved and nothing can go beneath it.
+export function moveLayer(project, { id, dir } = {}) {
+  const i = project.clips.findIndex(c => c.id === id);
+  if (i < 0) throw new ToolError(`no clip with id ${id}`);
+  if (project.clips[i].kind === 'sequence') throw new ToolError('the sequence stays at the bottom layer');
+  if (dir !== 'raise' && dir !== 'lower') throw new ToolError(`dir must be 'raise' or 'lower', got ${dir}`);
+  const to = dir === 'raise' ? i + 1 : i - 1;
+  if (to >= project.clips.length) throw new ToolError('already the topmost layer');
+  if (project.clips[to].kind === 'sequence') throw new ToolError('cannot go beneath the sequence');
+  return { type: 'reorderClip', id, toIndex: to };
+}
