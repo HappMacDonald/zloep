@@ -33,12 +33,22 @@ export function createTimeline({ history, selection, playback }) {
     return { row: h('div', { class: 'tl-row' }, bar), bar, label };
   }
 
+  // Marks for the visible range +/- one viewport. The scroll position is quantized to half a
+  // viewport, so the (3-viewport) window always covers what is visible and re-patching is rare.
   function patchRuler() {
     if (!settings) return;
-    const key = `${view.to}|${zoom}|${settings.tickRate}|${settings.dilation}`;
-    if (key === rulerKey) return;                       // only when range or zoom changed
+    const cw = el.clientWidth, q = cw / 2;
+    const slot = cw > 0 ? Math.floor(el.scrollLeft / q) : 0;
+    const key = `${view.to}|${zoom}|${cw}|${slot}|${settings.tickRate}|${settings.dilation}`;
+    if (key === rulerKey) return;
     rulerKey = key;
-    const marks = rulerMarks(settings, view, Math.max(2, Math.round(10 * zoom)));
+    let win = view;                                      // hidden (cw 0): just use the whole view
+    if (cw > 0) {
+      const bw = zoom * cw, span = view.to - view.from;
+      const toTick = px => view.from + (px / bw) * span;
+      win = { from: Math.floor(toTick(slot * q - cw)), to: Math.ceil(toTick(slot * q + 2 * cw)) };
+    }
+    const marks = rulerMarks(settings, view, 30, win);
     while (markEls.length < marks.length) {
       const m = h('div', { class: 'tl-mark' }, h('span'));
       markEls.push(m); ruler.append(m);
@@ -98,7 +108,7 @@ export function createTimeline({ history, selection, playback }) {
 
   // Back to fit-to-width (used after Import: new document).
   function resetView() {
-    zoom = 1; setStyle(body, 'width', pct(zoom)); patchRuler(); el.scrollLeft = 0;
+    zoom = 1; setStyle(body, 'width', pct(zoom)); el.scrollLeft = 0; patchRuler();
   }
 
   // ---- zoom: Ctrl+wheel around the pointer; Shift+wheel / scrollbar pan natively ----
@@ -109,14 +119,15 @@ export function createTimeline({ history, selection, playback }) {
     const anchorFrac = (clientX - r.left) / r.width, anchorPx = clientX - c.left;
     zoom = nz;
     setStyle(body, 'width', pct(zoom));
-    patchRuler();
     el.scrollLeft = anchoredScroll({ anchorFrac, anchorPx, zoom, clientWidth: el.clientWidth });
+    patchRuler();
   }
   el.addEventListener('wheel', e => {
     if (!e.ctrlKey) return;               // plain and shift wheel stay native
     e.preventDefault();                   // otherwise Chrome zooms the page
     setZoom(wheelZoom(zoom, e.deltaY, maxZoom), e.clientX);
   }, { passive: false });
+  el.addEventListener('scroll', patchRuler, { passive: true });   // cheap: keyed on half-viewport slots
 
   // ---- pointer: null | 'seek' | 'pending' (overlay pressed, not yet moved) | 'drag' ----
   let mode = null, press = null, session = null;

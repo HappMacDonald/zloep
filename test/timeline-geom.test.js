@@ -87,4 +87,16 @@ t('rulerMarks goes coarser for long spans and survives a degenerate view', () =>
   assert.deepEqual(tiny.map(m => m.tick), [0, 1]);
 });
 
+t('rulerMarks: a window bounds the marks and keeps fractions relative to the full view', () => {
+  const s = { tickRate: 1000, dilation: [1, 1] }, view = { from: 0, to: 100000 };
+  const marks = rulerMarks(s, view, 10, { from: 50000, to: 51000 });
+  assert.ok(marks.length > 0 && marks.length <= 10);
+  assert.equal(marks[0].tick, 50000);
+  assert.equal(marks[0].frac, 0.5);
+  assert.ok(marks.every(m => m.tick >= 50000 && m.tick <= 51000));
+  const edge = rulerMarks(s, view, 10, { from: -1000, to: 1000 });   // window past the left edge
+  assert.equal(edge[0].tick, 0);
+  assert.ok(edge.every(m => m.tick >= 0 && m.tick <= 1000));
+});
+
 console.log(`${passed} passed`);

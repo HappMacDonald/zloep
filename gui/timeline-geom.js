@@ -44,12 +44,16 @@ export function fmtMs(ms) {
   return `${+(ms / 1000).toFixed(3)}s`;
 }
 
-// Ruler marks at a "nice" step (1/2/5 x 10^n ms) giving at most maxMarks marks.
-// Times are playback ms (dilation applied), matching the position label.
-export function rulerMarks(settings, view, maxMarks = 10) {
+// Ruler marks on a nice 1/2/5 ms grid. `win` (default: the whole view) is the tick range the marks
+// are chosen for: the step comes from the window's span (<= maxMarks marks), and only marks inside
+// both the window and the view are returned. `win` may extend beyond the view (it is not clamped),
+// so the step stays stable while the window slides past an edge. `frac` is relative to `view`.
+export function rulerMarks(settings, view, maxMarks = 10, win = view) {
   const { tickRate, dilation } = settings;
-  const fromMs = ticksToMs(view.from, tickRate, dilation);
-  const spanMs = ticksToMs(view.to, tickRate, dilation) - fromMs;
+  const lo = Math.max(win.from, view.from), hi = Math.min(win.to, view.to);
+  if (hi < lo) return [];
+  const fromMs = ticksToMs(lo, tickRate, dilation);
+  const spanMs = ticksToMs(win.to - win.from, tickRate, dilation);
   let step = 1;
   search: for (let mag = 1; mag < 1e12; mag *= 10) {
     for (const m of [1, 2, 5]) {
@@ -60,7 +64,7 @@ export function rulerMarks(settings, view, maxMarks = 10) {
   const marks = [];
   for (let ms = Math.ceil(fromMs / step) * step, n = 0; n < 1000; ms += step, n++) {
     const tick = Math.round(msToTicks(ms, tickRate, dilation));
-    if (tick > view.to) break;
+    if (tick > hi) break;
     marks.push({ tick, frac: tickToFrac(view, tick), label: fmtMs(ms) });
   }
   return marks;
