@@ -8,13 +8,20 @@ while ($l.IsListening) {
   $rel = [Uri]::UnescapeDataString($c.Request.Url.AbsolutePath.TrimStart('/'))
   if ($rel -eq '') { $rel = 'index.html' }
   $p = Join-Path $root $rel
-  if (($rel -notmatch '\.\.') -and (Test-Path $p -PathType Leaf)) {
-    $ext = [IO.Path]::GetExtension($p).ToLower()
-    $c.Response.ContentType = $(if ($mime[$ext]) { $mime[$ext] } else { 'application/octet-stream' })
-    $c.Response.Headers.Add('Cache-Control','no-store')
-    $b = [IO.File]::ReadAllBytes($p)
-    $c.Response.ContentLength64 = $b.Length
-    $c.Response.OutputStream.Write($b,0,$b.Length)
-  } else { $c.Response.StatusCode = 404 }
+  $status = 404
+  if (($rel -notmatch '\.\.') -and (Test-Path -LiteralPath $p -PathType Leaf)) {
+    $f = Get-Item -LiteralPath $p
+    if (($f.Extension -ieq '.ps1') -or ($rel -match '(^|/)\.')) { $status = 403 }
+    else {
+      $ext = $f.Extension.ToLower()
+      $c.Response.ContentType = $(if ($mime[$ext]) { $mime[$ext] } else { 'application/octet-stream' })
+      $c.Response.Headers.Add('Cache-Control','no-store')
+      $b = [IO.File]::ReadAllBytes($f.FullName)
+      $c.Response.ContentLength64 = $b.Length
+      $c.Response.OutputStream.Write($b,0,$b.Length)
+      $status = 200
+    }
+  }
+  if ($status -ne 200) { $c.Response.StatusCode = $status }
   $c.Response.Close()
 }

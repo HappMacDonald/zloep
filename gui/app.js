@@ -6,18 +6,45 @@ import { createPreview } from './preview.js';
 import { createPlayback } from './playback.js';
 import { createSelection } from './selection.js';
 import { createTimeline } from './timeline.js';
+import { createPanel } from './panel.js';
+import { createConfirm } from './dialog.js';
+import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick } from './clock.js';
 import { projectDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
-import { addCaption, addRect, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
+import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
 import { splitFrame } from '../tools/sequence.js';
 
 const envInfo = checkEnv();
 const session = createSession();
-const { history } = session;
-const selection = createSelection();
-const getProject = () => history.current;   // preview/drag aware
+const rawHistory = session.history;
+const rawSelection = createSelection();
 let importing = false;
+
+// ---- unapplied-edit guard: components get GATED history/selection; only the panel holds the raw
+// history (its Apply must not trigger its own guard). Blanket rule: while the panel draft is dirty,
+// any data-changing action or selection change asks first (Discard & continue / Keep editing).
+const panel = createPanel({ history: rawHistory, selection: rawSelection });
+const confirmDlg = createConfirm({
+  title: 'Unapplied edits',
+  body: 'The property panel has edits that were not applied. Discard them and continue?',
+  yes: 'Discard & continue', no: 'Keep editing',
+});
+const guard = createGuard({
+  isDirty: panel.isDirty, confirm: confirmDlg.ask, discard: panel.discard,
+  onError: err => say(String(err.message ?? err)),
+});
+const NO_DRAG = { update() {}, commit() { return false; }, cancel() {} };   // blocked drag: inert session
+const blockedNone = { blocked: () => undefined };
+const history = gate(rawHistory, guard, {
+  do: blockedNone, undo: blockedNone, redo: blockedNone, reset: blockedNone,
+  beginDrag: { blocked: () => NO_DRAG },
+});
+const selection = gate(rawSelection, guard, {
+  select: { needs: id => id !== rawSelection.id, blocked: () => undefined },
+  clear: { needs: () => rawSelection.id !== null, blocked: () => undefined },
+});
+const getProject = () => history.current;   // preview/drag aware
 
 // ---- controllers ----
 const canvas = h('canvas', { width: 16, height: 16 });
@@ -36,9 +63,12 @@ const timeline = createTimeline({ history, selection, playback });
 // ---- skeleton ----
 const fileInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
   onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); } });
+const imgInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
+  onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) addImageFile(f); } });
 const importBtn = h('button', { onClick: () => fileInput.click() }, 'Import…');
 const capBtn = h('button', { onClick: () => addOverlay('caption') }, 'Add caption');
 const rectBtn = h('button', { onClick: () => addOverlay('rect') }, 'Add rect');
+const imgBtn = h('button', { onClick: () => imgInput.click() }, 'Add image…');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
@@ -56,13 +86,15 @@ const posLabel = h('span', { class: 'pos' });
 const info = h('div', { class: 'info' });
 
 document.getElementById('app').append(
-  h('div', { class: 'bar' }, fileInput, importBtn, capBtn, rectBtn, undoBtn, redoBtn, envText),
+  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, envText),
   h('div', { class: 'stage' }, canvas, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel),
   timeline.el,
   h('div', { class: 'bar' }, splitBtn, delBtn, raiseBtn, lowerBtn),
+  panel.el,
   h('div', { class: 'bar' }, status, renderStatus),
   info,
+  confirmDlg.el,
 );
 
 // ---- patchers ----
@@ -80,7 +112,7 @@ function updateTransport() {
 function updateDoc() {
   const hasSeq = getProject().clips.some(c => c.kind === 'sequence');
   importBtn.disabled = importing || !envInfo.ok;
-  capBtn.disabled = rectBtn.disabled = importing || !hasSeq;
+  capBtn.disabled = rectBtn.disabled = imgBtn.disabled = importing || !hasSeq;
   undoBtn.disabled = !history.canUndo; undoBtn.title = history.undoLabel ?? '';
   redoBtn.disabled = !history.canRedo; redoBtn.title = history.redoLabel ?? '';
   setClass(empty, 'hidden', hasSeq);
@@ -121,6 +153,34 @@ function addOverlay(kind) {
   } catch (err) { say(String(err.message ?? err)); }
 }
 
+// Still file -> library -> image overlay at the playhead (centred, default duration). Stills only.
+// Unverified assumptions: rec.duplicate means "already in the library (and the frame source)", and the
+// addMedia command is filtered out when the manifest already lists the hash (defensive either way).
+async function addImageFile(file) {
+  if (importing || !envInfo.ok) return;
+  importing = true; updateDoc();
+  try {
+    say('inspecting…');
+    const rec = await session.lib.inspect(file, {});
+    const { entry } = rec;
+    if (entry.frameCount !== 1) {
+      throw new Error(`Add image takes stills only (${entry.frameCount} frames); use Import for animations`);
+    }
+    if (!rec.duplicate) {
+      session.lib.add(rec);
+      session.frames.addMedia(entry.sha256, rec.blob, entry.type);
+    }
+    const p = history.present;
+    let cmd = addImage(p, { entry, tick: playback.tick });
+    if (p.media.some(m => m.sha256 === entry.sha256)) {
+      cmd = { ...cmd, commands: cmd.commands.filter(c => c.type !== 'addMedia') };
+    }
+    history.do(cmd, { label: 'Add image' });
+    say(guard.pending ? '' : `added ${entry.name} (${entry.dimensions.join('×')})`);
+  } catch (err) { console.error(err); say('add image failed: ' + String(err.message ?? err)); }
+  finally { importing = false; updateDoc(); }
+}
+
 // Run a tool against the committed project as one undo step; errors go to the status line.
 function doTool(label, build) {
   try { history.do(build(history.present), { label }); say(''); }
@@ -142,7 +202,9 @@ function moveSelected(dir) {
   if (c) doTool(dir === 'raise' ? 'Raise layer' : 'Lower layer', p => moveLayer(p, { id: c.id, dir }));
 }
 
-async function importFile(file) {
+// Import replaces the document, so it goes through the guard.
+const importFile = file => guard.run(() => doImport(file));
+async function doImport(file) {
   if (importing || !envInfo.ok) return;
   importing = true; updateDoc();
   playback.pause();
@@ -164,6 +226,7 @@ async function importFile(file) {
 
 // ---- keyboard ----
 addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;   // the dialog owns the keyboard
   const tag = e.target.tagName;
   const typing = (tag === 'INPUT' && e.target.type !== 'range') || tag === 'TEXTAREA' || tag === 'SELECT'
     || e.target.isContentEditable;
@@ -201,4 +264,5 @@ setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo
   : 'ENV PROBLEMS: ' + envInfo.problems.join('; '));
 setClass(envText, 'bad', !envInfo.ok);
 updateDoc(); updateEdit(); updateTransport(); timeline.update(getProject()); preview.invalidate();
-window.zloep = { session, history, playback, preview, selection, timeline };   // console handle for debugging
+// console handle (raw, ungated history/selection for debugging)
+window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard };

@@ -39,3 +39,13 @@ canvas { background: repeating-conic-gradient(#555 0 25%, #444 0 50%) 0 0 / 16px
 .tl-h:hover { background: rgba(255,255,255,.35); }
 .tl-playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #f55;
   pointer-events: none; z-index: 2; }
+/* property panel */
+.panel { margin: 6px 0; }
+.panel .head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.panel .title { font-weight: bold; }
+.panel .flag { color: #c80; flex: 1; }
+.panel textarea.json { width: 100%; box-sizing: border-box; font: 12px/1.35 Consolas, monospace; tab-size: 2; }
+.panel.dirty textarea.json { outline: 1px solid #c80; }
+.panel .err { color: #d33; min-height: 1.2em; font-size: 12px; white-space: pre-wrap; }
+dialog.confirm { max-width: 28em; }
+dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
