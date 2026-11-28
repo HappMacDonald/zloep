@@ -1,14 +1,17 @@
-// Property panel: a raw-JSON editor for the selected clip. The textarea holds the draft; the panel is
-// "dirty" when the DECODED draft differs from the clip it was loaded from (whitespace, key order and
-// number spelling don't count; unparseable text is dirty). `history` must be the RAW (ungated) history:
-// Apply must not trigger the guard that this panel's dirty state drives.
-// The sequence is shown read-only, with its frame table summarised.
+// Property panel: a raw-JSON editor for the selected clip, or, with nothing selected, for the project
+// settings. The textarea holds the draft; the panel is "dirty" when the DECODED draft differs from what it
+// was loaded from (whitespace, key order and number spelling don't count; unparseable text is dirty).
+// `history` must be the RAW (ungated) history: Apply must not trigger the guard that this panel's dirty
+// state drives. The sequence is shown read-only (frame table summarised). Hidden for an empty project.
 import { h, setText, setClass } from './dom.js';
 import { deepEqual } from '../engine/canon.js';
-import { createExportJob } from './exportjob.js';
+import { settingsView, settingsCommand } from './settings-edit.js';
 
-const pretty = clip => JSON.stringify(
-  clip.kind === 'sequence' ? { ...clip, frames: `[${clip.frames.length} entries]` } : clip, null, 2);
+const pretty = v => JSON.stringify(v, null, 2);
+const valueOf = s => (s.kind === 'settings' ? settingsView(s.obj) : s.obj);   // what the user edits
+const textOf = s => pretty(s.kind === 'sequence' ? { ...s.obj, frames: `[${s.obj.frames.length} entries]` } : valueOf(s));
+const titleOf = s => (s.kind === 'settings' ? 'project settings'
+  : `${s.kind} ${s.key}${s.kind === 'sequence' ? ' (read-only)' : ''}`);
 
 export function createPanel({ history, selection }) {
   const title = h('span', { class: 'title' });
@@ -24,16 +27,24 @@ export function createPanel({ history, selection }) {
   const el = h('div', { class: 'panel hidden' },
     h('div', { class: 'head' }, title, flag, applyBtn, revertBtn), ta, err);
 
-  let baseline = null;   // the clip object the draft was loaded from
-  const currentClip = () => history.present.clips.find(c => c.id === selection.id) ?? null;
+  let baseline = null;        // {key, kind, obj}: what the draft was loaded from
+  let forceLoad = false;      // set while our own Apply runs: reload the text from the new truth
+
+  // The selected clip, else the settings (if the project has any clips), else nothing.
+  function subject() {
+    const p = history.present;
+    const c = selection.id === null ? null : p.clips.find(c => c.id === selection.id);
+    if (c) return { key: c.id, kind: c.kind, obj: c };
+    return p.clips.length ? { key: 'settings', kind: 'settings', obj: p.settings } : null;
+  }
 
   function parse() {
     try { return { value: JSON.parse(ta.value) }; } catch (e) { return { error: e.message }; }
   }
-  function dirtyAgainst(clip) {
-    if (!clip || clip.kind === 'sequence') return false;
+  function dirtyAgainst(s) {
+    if (!s || s.kind === 'sequence') return false;
     const p = parse();
-    return p.error !== undefined || !deepEqual(p.value, clip);
+    return p.error !== undefined || !deepEqual(p.value, valueOf(s));
   }
   const isDirty = () => dirtyAgainst(baseline);
 
@@ -41,38 +52,48 @@ export function createPanel({ history, selection }) {
     const dirty = isDirty();
     setClass(el, 'hidden', !baseline);
     setClass(el, 'dirty', dirty);
-    setText(title, baseline ? `${baseline.kind} ${baseline.id}${baseline.kind === 'sequence' ? ' (read-only)' : ''}` : '');
+    setText(title, baseline ? titleOf(baseline) : '');
     setText(flag, dirty ? '● unapplied edits' : '');
     applyBtn.disabled = revertBtn.disabled = !dirty;
   }
-  function load(clip) {
-    baseline = clip;
-    ta.value = clip ? pretty(clip) : '';
-    ta.readOnly = !clip || clip.kind === 'sequence';
+  function load(s) {
+    baseline = s;
+    ta.value = s ? textOf(s) : '';
+    ta.readOnly = !s || s.kind === 'sequence';
     setText(err, '');
     sync();
   }
-  const discard = () => load(currentClip());
+  const discard = () => load(subject());
 
   // After any history or selection change.
   function refresh() {
-    const clip = currentClip();
-    if (clip === baseline) return;
-    if (!clip || !baseline || clip.id !== baseline.id) { load(clip); return; }   // another clip (guarded upstream)
-    if (!dirtyAgainst(baseline) || !dirtyAgainst(clip)) load(clip);             // clean, or draft == new truth
-    else { baseline = clip; sync(); }                                            // changed underneath: keep the draft
+    const s = subject();
+    if (forceLoad) { load(s); return; }
+    if (!s && !baseline) return;
+    if (s && baseline && s.obj === baseline.obj) return;
+    if (!s || !baseline || s.key !== baseline.key) { load(s); return; }       // another subject (guarded upstream)
+    if (!dirtyAgainst(baseline) || !dirtyAgainst(s)) load(s);                 // clean, or draft == new truth
+    else { baseline = s; sync(); }                                            // changed underneath: keep the draft
   }
 
   function apply() {
-    const clip = baseline;
-    if (!clip || clip.kind === 'sequence' || !isDirty()) return;
+    const s = baseline;
+    if (!s || s.kind === 'sequence' || !isDirty()) return;
     const p = parse();
     if (p.error !== undefined) { setText(err, 'Invalid JSON: ' + p.error); return; }
     const next = p.value;
-    if (next === null || typeof next !== 'object' || Array.isArray(next)) { setText(err, 'Expected a JSON object'); return; }
-    if (next.id !== clip.id || next.kind !== clip.kind) { setText(err, "'id' and 'kind' can't be changed"); return; }
     try {
-      history.do({ type: 'replaceClip', id: clip.id, clip: next }, { label: 'Edit clip' });
+      let cmd, label;
+      if (s.kind === 'settings') { cmd = settingsCommand(s.obj, next); label = 'Edit settings'; }
+      else {
+        if (next === null || typeof next !== 'object' || Array.isArray(next)) throw new Error('Expected a JSON object');
+        if (next.id !== s.obj.id || next.kind !== s.obj.kind) throw new Error("'id' and 'kind' can't be changed");
+        cmd = { type: 'replaceClip', id: s.obj.id, clip: next }; label = 'Edit clip';
+      }
+      if (cmd) {
+        forceLoad = true;
+        try { history.do(cmd, { label }); } finally { forceLoad = false; }
+      }
       setText(err, '');
     } catch (e) { setText(err, String(e.message ?? e)); }
   }

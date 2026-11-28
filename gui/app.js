@@ -94,11 +94,12 @@ const scrub = h('input', { type: 'range', min: 0, max: 0, value: 0, disabled: tr
   onInput: e => { playback.pause(); playback.seek(+e.target.value); } });
 const posLabel = h('span', { class: 'pos' });
 const info = h('div', { class: 'info' });
+const cropCheck = h('input', { type: 'checkbox', checked: true, onChange: () => { updateCrop(); cropCheck.blur(); } });
 
 document.getElementById('app').append(
   h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, exportAgainBtn, cancelBtn, envText),
   h('div', { class: 'stage' }, canvas, empty),
-  h('div', { class: 'bar' }, playBtn, scrub, posLabel),
+  h('div', { class: 'bar' }, playBtn, scrub, posLabel, h('label', {}, cropCheck, ' Preview crop')),
   timeline.el,
   h('div', { class: 'bar' }, splitBtn, delBtn, raiseBtn, lowerBtn),
   panel.el,
@@ -148,11 +149,23 @@ function updateEdit() {
 history.subscribe(() => {
   playback.clamp();
   selection.reconcile(history.present);
-  updateDoc(); updateEdit(); updateTransport();
+  updateDoc(); updateEdit(); updateTransport(); updateCrop();
   timeline.update(getProject());
   preview.invalidate();
 });
 selection.subscribe(updateEdit);
+
+// Show the cropped result by clipping the canvas, in percentages of its own box (independent of CSS
+// scaling, HiDPI and page zoom). Settings crop null = no clip.
+let lastClip = '';
+function updateCrop() {
+  const s = getProject().settings, c = s.crop;
+  const pc = f => `${+(Math.max(0, f) * 100).toFixed(4)}%`;
+  const clip = (c && cropCheck.checked)
+    ? `inset(${pc(c.y / s.height)} ${pc((s.width - c.x - c.width) / s.width)} ${pc((s.height - c.y - c.height) / s.height)} ${pc(c.x / s.width)})`
+    : '';
+  if (clip !== lastClip) { lastClip = clip; canvas.style.clipPath = clip; }
+}
 
 // ---- actions ----
 const say = msg => setText(status, msg);
@@ -291,6 +304,6 @@ addEventListener('drop', e => {
 setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo.warnings.join('; ')})` : '')
   : 'ENV PROBLEMS: ' + envInfo.problems.join('; '));
 setClass(envText, 'bad', !envInfo.ok);
-updateDoc(); updateEdit(); updateTransport(); timeline.update(getProject()); preview.invalidate();
+updateDoc(); updateEdit(); updateTransport(); updateCrop(); timeline.update(getProject()); preview.invalidate();
 // console handle (raw, ungated history/selection for debugging)
 window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard, exportJob };
