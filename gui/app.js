@@ -14,6 +14,7 @@ import { projectDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
 import { splitFrame } from '../tools/sequence.js';
+import { createExportJob } from './exportjob.js';
 
 const envInfo = checkEnv();
 const session = createSession();
@@ -59,6 +60,10 @@ const playback = createPlayback({
   onState: () => updateTransport(),
 });
 const timeline = createTimeline({ history, selection, playback });
+const exportJob = createExportJob({
+  getProject: () => history.present, env: session.env, say: msg => say(msg),
+  onStart: () => playback.pause(), onState: () => updateDoc(),
+});
 
 // ---- skeleton ----
 const fileInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
@@ -71,6 +76,8 @@ const rectBtn = h('button', { onClick: () => addOverlay('rect') }, 'Add rect');
 const imgBtn = h('button', { onClick: () => guard.run(() => imgInput.click()) }, 'Add image…');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
+const exportBtn = h('button', { disabled: true, onClick: () => exportJob.start() }, 'Export…');
+const cancelBtn = h('button', { class: 'hidden', onClick: () => exportJob.cancel() }, 'Cancel export');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
 const delBtn = h('button', { onClick: () => deleteSelected() }, 'Delete');
 const raiseBtn = h('button', { onClick: () => moveSelected('raise') }, 'Raise');
@@ -86,7 +93,7 @@ const posLabel = h('span', { class: 'pos' });
 const info = h('div', { class: 'info' });
 
 document.getElementById('app').append(
-  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, envText),
+  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, cancelBtn, envText),
   h('div', { class: 'stage' }, canvas, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel),
   timeline.el,
@@ -111,8 +118,11 @@ function updateTransport() {
 
 function updateDoc() {
   const hasSeq = getProject().clips.some(c => c.kind === 'sequence');
-  importBtn.disabled = importing || !envInfo.ok;
+  const running = exportJob.running;
+  importBtn.disabled = importing || running || !envInfo.ok;
   capBtn.disabled = rectBtn.disabled = imgBtn.disabled = importing || !hasSeq;
+  exportBtn.disabled = running || importing || !envInfo.ok || projectDuration(history.present) === 0;
+  setClass(cancelBtn, 'hidden', !running);
   undoBtn.disabled = !history.canUndo; undoBtn.title = history.undoLabel ?? '';
   redoBtn.disabled = !history.canRedo; redoBtn.title = history.redoLabel ?? '';
   setClass(empty, 'hidden', hasSeq);
@@ -217,6 +227,7 @@ function moveSelected(dir) {
 const importFile = file => guard.run(() => doImport(file));
 async function doImport(file) {
   if (importing || !envInfo.ok) return;
+  if (exportJob.running) { say('export in progress; import is disabled until it finishes'); return; }
   importing = true; updateDoc();
   playback.pause();
   try {
@@ -276,4 +287,4 @@ setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo
 setClass(envText, 'bad', !envInfo.ok);
 updateDoc(); updateEdit(); updateTransport(); timeline.update(getProject()); preview.invalidate();
 // console handle (raw, ungated history/selection for debugging)
-window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard };
+window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard, exportJob };

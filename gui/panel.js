@@ -5,6 +5,7 @@
 // The sequence is shown read-only, with its frame table summarised.
 import { h, setText, setClass } from './dom.js';
 import { deepEqual } from '../engine/canon.js';
+import { createExportJob } from './exportjob.js';
 
 const pretty = clip => JSON.stringify(
   clip.kind === 'sequence' ? { ...clip, frames: `[${clip.frames.length} entries]` } : clip, null, 2);
