@@ -1,6 +1,9 @@
 // Export job: save-file picker first (needs the click's user gesture), then render and encode a SNAPSHOT
-// of the committed project with progress and cancel, then write the file. The destination is only touched
-// at the very end (createWritable swaps in on close), so a cancel or failure never damages an existing file.
+// of the committed project (an immutable object captured at click time; history is never consulted again)
+// with progress and cancel, then write the file. The destination is only touched at the very end
+// (createWritable swaps in on close), so a cancel or failure never damages an existing file.
+// The chosen file handle is remembered until forget() (a new document), so the next export's picker
+// opens in the same folder with the same name.
 import { exportWebP } from '../lib/exporter.js';
 import { projectDuration } from '../engine/project.js';
 
@@ -11,12 +14,18 @@ function suggestedName(project) {
   const stem = (m?.name ?? 'zloep').replace(/\.[^.]*$/, '').replace(/[\\/:*?"<>|]/g, '_') || 'zloep';
   return `${stem}_edit.webp`;
 }
-// onProgress's argument shape is unverified: "(i, n)" is shown as i/n, anything else as JSON.
-const progressText = (a, b) => (typeof a === 'number' && typeof b === 'number') ? `${a}/${b}` : JSON.stringify(a);
+// onProgress receives {done, total, emitted}.
+function progressText(p) {
+  if (p && typeof p.total === 'number') {
+    const pct = p.total ? Math.floor((100 * p.done) / p.total) : 0;
+    return `exporting ${pct}% · ${p.done}/${p.total} frames · ${p.emitted} emitted`;
+  }
+  return `exporting ${JSON.stringify(p)}`;
+}
 const mb = n => (n / 1048576).toFixed(1);
 
-export function createExportJob({ getProject, env, say, onStart = () => {}, onState = () => {} }) {
-  let ctrl = null;
+export function createExportJob({ getProject, env, say, onProgress = () => {}, onStart = () => {}, onState = () => {} }) {
+  let ctrl = null, last = null;
 
   async function start() {
     if (ctrl) return;
@@ -26,17 +35,21 @@ export function createExportJob({ getProject, env, say, onStart = () => {}, onSt
     const mine = ctrl = new AbortController();
     onState();
     try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: suggestedName(project),
+      const pick = {
+        suggestedName: last?.name ?? suggestedName(project),
         types: [{ description: 'Animated WebP', accept: { 'image/webp': ['.webp'] } }],
-      });
+      };
+      if (last) pick.startIn = last;
+      const handle = await window.showSaveFilePicker(pick);
+      last = handle;
       onStart();
-      say('rendering…');
+      say('exporting…');
       const out = await exportWebP(project, env, {
         signal: mine.signal,
         minDelayMs: project.settings.output.minDelayMs,
-        onProgress: (...a) => say(`exporting ${progressText(...a)}`),
+        onProgress: p => onProgress(progressText(p)),
       });
+      onProgress('');
       say(`writing ${mb(out.bytes.length)} MB…`);
       const w = await handle.createWritable();
       try { await w.write(out.bytes); await w.close(); }
@@ -46,8 +59,13 @@ export function createExportJob({ getProject, env, say, onStart = () => {}, onSt
     } catch (err) {
       if (mine.signal.aborted || err?.name === 'AbortError') say('export cancelled');   // cancel or picker dismissed
       else { console.error(err); say('export failed: ' + String(err?.message ?? err)); }
-    } finally { ctrl = null; onState(); }
+    } finally { ctrl = null; onProgress(''); onState(); }
   }
 
-  return { start, cancel() { ctrl?.abort(); }, get running() { return ctrl !== null; } };
+  return {
+    start,
+    cancel() { ctrl?.abort(); },
+    forget() { last = null; },                  // the document was replaced: drop the remembered file
+    get running() { return ctrl !== null; },
+  };
 }

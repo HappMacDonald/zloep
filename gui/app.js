@@ -62,6 +62,7 @@ const playback = createPlayback({
 const timeline = createTimeline({ history, selection, playback });
 const exportJob = createExportJob({
   getProject: () => history.present, env: session.env, say: msg => say(msg),
+  onProgress: t => setText(exportStatus, t),
   onStart: () => playback.pause(), onState: () => updateDoc(),
 });
 
@@ -85,6 +86,7 @@ const lowerBtn = h('button', { onClick: () => moveSelected('lower') }, 'Lower');
 const envText = h('span', { class: 'env' });
 const status = h('span', { class: 'status' });
 const renderStatus = h('span', { class: 'status dim' });
+const exportStatus = h('span', { class: 'status dim' });
 const empty = h('div', { class: 'empty' }, 'Drop an image or animation here, or click Import…');
 const playBtn = h('button', { disabled: true, onClick: () => playback.toggle() }, 'Play');
 const scrub = h('input', { type: 'range', min: 0, max: 0, value: 0, disabled: true,
@@ -99,7 +101,7 @@ document.getElementById('app').append(
   timeline.el,
   h('div', { class: 'bar' }, splitBtn, delBtn, raiseBtn, lowerBtn),
   panel.el,
-  h('div', { class: 'bar' }, status, renderStatus),
+  h('div', { class: 'bar' }, status, renderStatus, exportStatus),
   info,
   confirmDlg.el,
 );
@@ -236,6 +238,7 @@ async function doImport(file) {
     const { entry, fpsSource } = await session.importFile(file, {
       onProgress: (i, n) => say(`probing frame ${i}/${n}`),
     });
+    exportJob.forget();    // new document: the next export suggests a fresh name
     playback.seek(0);
     timeline.resetView();
     const s = history.present.settings;
