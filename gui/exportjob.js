@@ -27,21 +27,35 @@ const mb = n => (n / 1048576).toFixed(1);
 export function createExportJob({ getProject, env, say, onProgress = () => {}, onStart = () => {}, onState = () => {} }) {
   let ctrl = null, last = null;
 
-  async function start() {
+// again: overwrite the remembered file without a picker (permission and existence are probed first,
+  // so a stale handle fails now rather than after the long encode).
+  async function start({ again = false } = {}) {
     if (ctrl) return;
+    if (again && !last) return;
     const project = getProject();                       // snapshot at click time
     if (projectDuration(project) === 0) return;
-    if (!window.showSaveFilePicker) { say('export needs the File System Access API (Chrome)'); return; }
+    if (!again && !window.showSaveFilePicker) { say('export needs the File System Access API (Chrome)'); return; }
     const mine = ctrl = new AbortController();
     onState();
     try {
-      const pick = {
-        suggestedName: last?.name ?? suggestedName(project),
-        types: [{ description: 'Animated WebP', accept: { 'image/webp': ['.webp'] } }],
-      };
-      if (last) pick.startIn = last;
-      const handle = await window.showSaveFilePicker(pick);
-      last = handle;
+      let handle;
+      if (again) {
+        handle = last;
+        const perm = { mode: 'readwrite' };
+        if ((await handle.queryPermission(perm)) !== 'granted' && (await handle.requestPermission(perm)) !== 'granted') {
+          throw new Error(`write permission for ${handle.name} was not granted`);
+        }
+        const probe = await handle.createWritable();
+        await probe.abort();
+      } else {
+        const pick = {
+          suggestedName: last?.name ?? suggestedName(project),
+          types: [{ description: 'Animated WebP', accept: { 'image/webp': ['.webp'] } }],
+        };
+        if (last) pick.startIn = last;
+        handle = await window.showSaveFilePicker(pick);
+        last = handle;
+      }
       onStart();
       say('exporting…');
       const out = await exportWebP(project, env, {
@@ -66,6 +80,7 @@ export function createExportJob({ getProject, env, say, onProgress = () => {}, o
     start,
     cancel() { ctrl?.abort(); },
     forget() { last = null; },                  // the document was replaced: drop the remembered file
+    get target() { return last?.name ?? null; },
     get running() { return ctrl !== null; },
   };
 }

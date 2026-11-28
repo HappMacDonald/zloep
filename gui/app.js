@@ -78,6 +78,7 @@ const imgBtn = h('button', { onClick: () => guard.run(() => imgInput.click()) },
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
 const exportBtn = h('button', { disabled: true, onClick: () => exportJob.start() }, 'Export…');
+const exportAgainBtn = h('button', { disabled: true, onClick: () => exportJob.start({ again: true }) }, 'Export again');
 const cancelBtn = h('button', { class: 'hidden', onClick: () => exportJob.cancel() }, 'Cancel export');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
 const delBtn = h('button', { onClick: () => deleteSelected() }, 'Delete');
@@ -95,7 +96,7 @@ const posLabel = h('span', { class: 'pos' });
 const info = h('div', { class: 'info' });
 
 document.getElementById('app').append(
-  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, cancelBtn, envText),
+  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, exportAgainBtn, cancelBtn, envText),
   h('div', { class: 'stage' }, canvas, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel),
   timeline.el,
@@ -124,6 +125,8 @@ function updateDoc() {
   importBtn.disabled = importing || running || !envInfo.ok;
   capBtn.disabled = rectBtn.disabled = imgBtn.disabled = importing || !hasSeq;
   exportBtn.disabled = running || importing || !envInfo.ok || projectDuration(history.present) === 0;
+  exportAgainBtn.disabled = exportBtn.disabled || exportJob.target === null;
+  exportAgainBtn.title = exportJob.target ? `Overwrite ${exportJob.target}` : '';
   setClass(cancelBtn, 'hidden', !running);
   undoBtn.disabled = !history.canUndo; undoBtn.title = history.undoLabel ?? '';
   redoBtn.disabled = !history.canRedo; redoBtn.title = history.redoLabel ?? '';
