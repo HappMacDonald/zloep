@@ -38,7 +38,7 @@ const NO_DRAG = { update() {}, commit() { return false; }, cancel() {} };   // b
 const blockedNone = { blocked: () => undefined };
 const history = gate(rawHistory, guard, {
   do: blockedNone, undo: blockedNone, redo: blockedNone, reset: blockedNone,
-  beginDrag: { blocked: () => NO_DRAG },
+  beginDrag: { blocked: () => NO_DRAG, resume: false },
 });
 const selection = gate(rawSelection, guard, {
   select: { needs: id => id !== rawSelection.id, blocked: () => undefined },
@@ -65,10 +65,10 @@ const fileInput = h('input', { type: 'file', accept: 'image/*', style: { display
   onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); } });
 const imgInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
   onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) addImageFile(f); } });
-const importBtn = h('button', { onClick: () => fileInput.click() }, 'Import…');
+const importBtn = h('button', { onClick: () => guard.run(() => fileInput.click()) }, 'Import…');
 const capBtn = h('button', { onClick: () => addOverlay('caption') }, 'Add caption');
 const rectBtn = h('button', { onClick: () => addOverlay('rect') }, 'Add rect');
-const imgBtn = h('button', { onClick: () => imgInput.click() }, 'Add image…');
+const imgBtn = h('button', { onClick: () => guard.run(() => imgInput.click()) }, 'Add image…');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');

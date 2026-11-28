@@ -74,4 +74,14 @@ await t('gate: guards listed methods, passes getters and unlisted methods, honou
   await tick();
 });
 
+await t('resume:false: Discard clears the draft but the action itself is dropped', async () => {
+  const log = [];
+  const g = createGuard({ isDirty: () => true, confirm: async () => true, discard: () => log.push('discard') });
+  const target = { begin() { log.push('begin'); return 'live'; } };
+  const p = gate(target, g, { begin: { blocked: () => 'inert', resume: false } });
+  assert.equal(p.begin(), 'inert');
+  await tick();
+  assert.deepEqual(log, ['discard']);
+});
+
 console.log(`${passed} passed`);
