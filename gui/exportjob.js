@@ -45,8 +45,6 @@ export function createExportJob({ getProject, env, say, onProgress = () => {}, o
         if ((await handle.queryPermission(perm)) !== 'granted' && (await handle.requestPermission(perm)) !== 'granted') {
           throw new Error(`write permission for ${handle.name} was not granted`);
         }
-        const probe = await handle.createWritable();
-        await probe.abort();
       } else {
         const pick = {
           suggestedName: last?.name ?? suggestedName(project),
