@@ -10,10 +10,10 @@ import { createPanel } from './panel.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
-import { projectDuration, clipDuration } from '../engine/project.js';
+import { projectDuration, clipDuration, clipEnd } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
-import { splitFrame, clearSpans, absorbSpans, removeSpans } from '../tools/sequence.js';
+import { splitFrame, clearSpans, absorbSpans, removeSpans, timeMap } from '../tools/sequence.js';
 import { createExportJob } from './exportjob.js';
 
 const envInfo = checkEnv();
@@ -260,28 +260,36 @@ function moveSelected(dir) {
   const c = selectedClip();
   if (c) doTool(dir === 'raise' ? 'Raise layer' : 'Lower layer', p => moveLayer(p, { id: c.id, dir }));
 }
-// Range action row: verbs need a range; Absorb also needs the sequence to be a target.
+
+// The span the range verbs act on: the explicit range, else the selected clip's own extent.
+function effectiveSpan() {
+  const r = range.value;
+  if (r) return { from: r.from, to: r.to };
+  const c = selectedClip();
+  return c ? { from: c.start, to: clipEnd(c) } : null;
+}
+
+// Range action row: verbs need a span; Absorb also needs the sequence to be a target.
 function updateRangeBar() {
-  const p = history.present;
-  const sel = p.clips.find(c => c.id === selection.id) ?? null;
-  const has = !!range.value && p.clips.length > 0;
+  const span = effectiveSpan(), sel = selectedClip();
   const anyTarget = allLayers.checked || !!sel;
   const seqTarget = allLayers.checked || sel?.kind === 'sequence';
-  clearBtn.disabled = removeBtn.disabled = !(has && anyTarget);
-  absorbPrevBtn.disabled = absorbNextBtn.disabled = !(has && seqTarget);
+  clearBtn.disabled = removeBtn.disabled = !(span && anyTarget);
+  absorbPrevBtn.disabled = absorbNextBtn.disabled = !(span && seqTarget);
 }
 
 const RANGE_LABELS = { clear: 'Clear range', remove: 'Remove range',
   'absorb-prev': 'Absorb range into previous', 'absorb-next': 'Absorb range into next' };
 
 // One undo step. All layers: follow:true (legacy behaviour). Otherwise only the selected clip is a target.
-// Remove clears the range afterwards (it no longer means anything); Clear/Absorb keep it.
+// Remove clears the explicit range and ripples the playhead through the same time map.
 function rangeVerb(verb) {
   guard.run(() => {
-    const r = range.value; if (!r) return;
-    const spans = [[r.from, r.to]];
+    const span = effectiveSpan(); if (!span) return;
+    const spans = [[span.from, span.to]];
     const sel = selectedClip();
     const scope = allLayers.checked ? { follow: true } : { targets: sel ? [sel.id] : [] };
+    const playTick = playback.tick;                        // read before the edit: clamp() may move it
     try {
       const p = history.present;
       const cmd = verb === 'clear' ? clearSpans(p, { spans, ...scope })
@@ -289,7 +297,7 @@ function rangeVerb(verb) {
         : absorbSpans(p, { spans, into: verb === 'absorb-prev' ? 'previous' : 'next' });
       history.do(cmd, { label: RANGE_LABELS[verb] });
       say('');
-      if (verb === 'remove') range.clear();
+      if (verb === 'remove') { range.clear(); playback.seek(timeMap(spans)(playTick)); }
     } catch (err) { say(String(err.message ?? err)); }
   });
 }
