@@ -1,15 +1,18 @@
 // Timeline DOM: scrolling track with zoom, ruler, keyed bars (top row = topmost layer), playhead.
 // Built once; update() patches nodes in place. Positions are percentages of the track body, whose
-// width is zoom*100% of the scroll container (zoom 1 = fit). Overlay bars drag (move/trim) via a
-// history drag session; the sequence bar only seeks. The range is frozen while a drag is active.
+// width is zoom*100% of the scroll container (zoom 1 = fit). Overlay bars drag (move/trim)
+// dragging the sequence bar, empty space, or anything with Shift creates a range.
 import { h, setText, setClass, setStyle } from './dom.js';
 import { fitView, tickToFrac, fracToTick, timelineRows, rulerMarks } from './timeline-geom.js';
 import { DRAG_THRESHOLD_PX, pxToTicks, dragPatch } from './drag-math.js';
 import { clampZoom, maxZoomFor, wheelZoom, anchoredScroll } from './zoom.js';
 import { msForTick } from './clock.js';
 import { snapTick, frameTicks } from '../engine/time.js';
+import { snapTime } from '../engine/query.js';
+import { projectDuration } from '../engine/project.js';
 
 const HEADROOM = 0.1;
+const SNAP_PX = 6;    // range edges snap to cut points / playhead / grid within this many pixels
 const pct = f => `${+(f * 100).toFixed(4)}%`;   // number -> string drops trailing zeros, matching browser serialization
 const LABELS = { move: 'Move clip', 'trim-start': 'Trim clip start', 'trim-end': 'Trim clip end' };
 
@@ -143,13 +146,28 @@ export function createTimeline({ history, selection, range, playback }) {
   }, { passive: false });
   el.addEventListener('scroll', patchRuler, { passive: true });   // cheap: keyed on half-viewport slots
 
-  // ---- pointer: null | 'seek' | 'pending' (overlay pressed, not yet moved) | 'drag' ----
+  // ---- pointer ----
+  // mode: null | 'seek' (ruler scrub) | 'pending' (pressed, not moved yet) | 'drag' (overlay move/trim)
+  //       | 'range' (creating a range). press.kind ('overlay' | 'range') says what 'pending' becomes.
   let mode = null, press = null, session = null;
 
-  function seekFromEvent(e) {
+  const tickAt = e => {
     const r = body.getBoundingClientRect();
+    return fracToTick(view, (e.clientX - r.left) / r.width);
+  };
+
+  function seekFromEvent(e) {
     playback.pause();
-    playback.seek(fracToTick(view, (e.clientX - r.left) / r.width));   // seek clamps to 0..duration-1
+    playback.seek(tickAt(e));                                            // seek clamps to 0..duration-1
+  }
+
+  // Range edge under the pointer: snaps to cut points, the playhead and the grid within SNAP_PX
+  // (Alt = free), then clamps to the project.
+  function snapAt(e) {
+    const p = history.present;
+    const opts = e.altKey ? { thresholdTicks: 0, grid: false }
+      : { thresholdTicks: Math.abs(pxToTicks(view, SNAP_PX, body.getBoundingClientRect().width)), playhead: tick };
+    return Math.max(0, Math.min(Math.round(snapTime(p, tickAt(e), opts)), projectDuration(p)));
   }
 
   function dragTo(e) {
@@ -163,52 +181,74 @@ export function createTimeline({ history, selection, range, playback }) {
     catch (err) { /* invalid intermediate state: keep the last good preview */ }
   }
 
-  function endPointer(commit) {
-    if (mode === 'drag') {
+  // Press and release without moving, on the sequence bar / empty space / with Shift.
+  function clickRange(e, pr) {
+    playback.pause();
+    if (pr.shift) { range.set(range.anchor ?? playback.tick, snapAt(e)); return; }   // extend to the click
+    if (!pr.onClip) selection.clear();                                   // empty space: deselect
+    seekFromEvent(e);
+  }
+
+  function endPointer(commit, e) {
+    const m = mode, pr = press;
+    if (m === 'drag') {
       const s = session;
-      session = null; frozen = null; mode = null; press = null;   // unfreeze first so the commit refits
+      session = null; frozen = null; mode = null; press = null;          // unfreeze first so the commit refits
       commit ? s.commit() : s.cancel();
       return;
     }
     mode = null; press = null;
+    if (m === 'pending' && commit && pr.kind === 'range') clickRange(e, pr);
   }
 
   body.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
+    body.setPointerCapture(e.pointerId);
+    if (e.target.closest('.tl-ruler')) { mode = 'seek'; seekFromEvent(e); return; }   // ruler: scrub
     const barEl = e.target.closest('.tl-bar');
     const clip = barEl && history.present.clips.find(c => c.id === barEl.dataset.id);
-    body.setPointerCapture(e.pointerId);
-    if (clip && clip.kind !== 'sequence') {
+    if (clip && clip.kind !== 'sequence' && !e.shiftKey) {               // overlay: select, maybe move/trim
       selection.select(clip.id);
       const t = e.target.classList;
       press = {
-        id: clip.id, startX: e.clientX, orig: { start: clip.start, duration: clip.duration },
+        kind: 'overlay', id: clip.id, startX: e.clientX, orig: { start: clip.start, duration: clip.duration },
         mode: t.contains('lft') ? 'trim-start' : t.contains('rgt') ? 'trim-end' : 'move',
       };
-      mode = 'pending';
-      return;
+    } else {                                                             // sequence / empty / Shift: range
+      if (clip && !e.shiftKey) selection.select(clip.id);                // the sequence is selected on press
+      press = { kind: 'range', shift: e.shiftKey, onClip: !!clip, startX: e.clientX, anchor: snapAt(e) };
     }
-    if (clip) selection.select(clip.id);                     // the sequence: select, then seek
-    else if (!e.target.closest('.tl-ruler')) selection.clear();
-    mode = 'seek';
-    seekFromEvent(e);
+    mode = 'pending';
   });
+
   body.addEventListener('pointermove', e => {
     if (mode === 'seek') { seekFromEvent(e); return; }
     if (mode === 'pending') {
       if (Math.abs(e.clientX - press.startX) < DRAG_THRESHOLD_PX) return;
-      session = history.beginDrag(LABELS[press.mode]);
-      frozen = view;
-      mode = 'drag';
+      if (press.kind === 'overlay') {
+        session = history.beginDrag(LABELS[press.mode]);
+        frozen = view;
+        mode = 'drag';
+      } else {
+        playback.pause();
+        press.prevAnchor = range.anchor; press.prevHead = range.head;    // for Esc
+        mode = 'range';
+      }
     }
     if (mode === 'drag') dragTo(e);
+    else if (mode === 'range') range.set(press.anchor, snapAt(e));
   });
-  body.addEventListener('pointerup', () => endPointer(true));
-  body.addEventListener('pointercancel', () => endPointer(false));
+  body.addEventListener('pointerup', e => endPointer(true, e));
+  body.addEventListener('pointercancel', e => endPointer(false, e));
 
-  // Escape: cancels a drag in progress; returns true if it did.
+  // Escape: cancels a drag / range drag in progress (restoring the previous range); true if it did.
   function cancelDrag() {
     if (mode === 'drag') { endPointer(false); return true; }
+    if (mode === 'range') {
+      if (press.prevAnchor === null) range.clear(); else range.set(press.prevAnchor, press.prevHead);
+      mode = null; press = null;
+      return true;
+    }
     if (mode === 'pending') { mode = null; press = null; return true; }
     return false;
   }
