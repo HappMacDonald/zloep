@@ -10,7 +10,7 @@ import { createPanel } from './panel.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
-import { projectDuration } from '../engine/project.js';
+import { projectDuration, clipDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
 import { splitFrame } from '../tools/sequence.js';
@@ -73,13 +73,13 @@ const fileInput = h('input', { type: 'file', accept: 'image/*', style: { display
   onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); } });
 const imgInput = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' },
   onChange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) addImageFile(f); } });
-const importBtn = h('button', { onClick: () => guard.run(() => fileInput.click()) }, 'Import…');
-const capBtn = h('button', { onClick: () => addOverlay('caption') }, 'Add caption');
-const rectBtn = h('button', { onClick: () => addOverlay('rect') }, 'Add rect');
-const imgBtn = h('button', { onClick: () => guard.run(() => imgInput.click()) }, 'Add image…');
+const importBtn = h('button', { title: 'Import (Ctrl+O)', onClick: () => guard.run(() => fileInput.click()) }, 'Import\u2026');
+const capBtn = h('button', { title: 'Add caption (Ctrl+Shift+C)', onClick: () => addOverlay('caption') }, 'Add caption');
+const rectBtn = h('button', { title: 'Add rect (Ctrl+Shift+R)', onClick: () => addOverlay('rect') }, 'Add rect');
+const imgBtn = h('button', { title: 'Add image (Ctrl+Shift+I)', onClick: () => guard.run(() => imgInput.click()) }, 'Add image\u2026');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
-const exportBtn = h('button', { disabled: true, onClick: () => exportJob.start() }, 'Export…');
+const exportBtn = h('button', { title: 'Export, always asks where (Ctrl+Shift+E)', disabled: true, onClick: () => exportJob.start() }, 'Export\u2026');
 const exportAgainBtn = h('button', { disabled: true, onClick: () => exportJob.start({ again: true }) }, 'Export again');
 const cancelBtn = h('button', { class: 'hidden', onClick: () => exportJob.cancel() }, 'Cancel export');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
@@ -90,7 +90,7 @@ const envText = h('span', { class: 'env' });
 const status = h('span', { class: 'status' });
 const renderStatus = h('span', { class: 'status dim' });
 const exportStatus = h('span', { class: 'status dim' });
-const empty = h('div', { class: 'empty' }, 'Drop an image or animation here, or click Import…');
+const empty = h('div', { class: 'empty' }, 'Drop an image or animation here, or click Import\u2026');
 const playBtn = h('button', { disabled: true, onClick: () => playback.toggle() }, 'Play');
 const scrub = h('input', { type: 'range', min: 0, max: 0, value: 0, disabled: true,
   onInput: e => { playback.pause(); playback.seek(+e.target.value); } });
@@ -129,7 +129,7 @@ function updateDoc() {
   capBtn.disabled = rectBtn.disabled = imgBtn.disabled = importing || !hasSeq;
   exportBtn.disabled = running || importing || !envInfo.ok || projectDuration(history.present) === 0;
   exportAgainBtn.disabled = exportBtn.disabled || exportJob.target === null;
-  exportAgainBtn.title = exportJob.target ? `Overwrite ${exportJob.target}` : '';
+  exportAgainBtn.title = exportJob.target ? `Overwrite ${exportJob.target} (Ctrl+E)` : '';
   setClass(cancelBtn, 'hidden', !running);
   undoBtn.disabled = !history.canUndo; undoBtn.title = history.undoLabel ?? '';
   redoBtn.disabled = !history.canRedo; redoBtn.title = history.redoLabel ?? '';
@@ -185,10 +185,19 @@ function doAdd(label, cmd) {
   });
 }
 
+// Where a new overlay goes: the range if there is one, else the whole sequence clip.
+// Used as-is (no snapping, no clamping), like every other tool span.
+function newSpan() {
+  const r = range.value;
+  if (r) return { tick: r.from, duration: r.to - r.from };
+  const seq = history.present.clips.find(c => c.kind === 'sequence');
+  return seq ? { tick: seq.start, duration: clipDuration(seq) } : { tick: 0 };
+}
+
 function addOverlay(kind) {
   try {
-    const p = history.present, tick = playback.tick;
-    const cmd = kind === 'caption' ? addCaption(p, { tick }) : addRect(p, { tick });
+    const p = history.present, span = newSpan();
+    const cmd = kind === 'caption' ? addCaption(p, span) : addRect(p, span);
     doAdd(kind === 'caption' ? 'Add caption' : 'Add rect', cmd);
     say('');
   } catch (err) { say(String(err.message ?? err)); }
@@ -201,7 +210,7 @@ async function addImageFile(file) {
   if (importing || !envInfo.ok) return;
   importing = true; updateDoc();
   try {
-    say('inspecting…');
+    say('inspecting\u2026');
     const rec = await session.lib.inspect(file, {});
     const { entry } = rec;
     if (entry.frameCount !== 1) {
@@ -212,7 +221,7 @@ async function addImageFile(file) {
       session.frames.addMedia(entry.sha256, rec.blob, entry.type);
     }
     const p = history.present;
-    let cmd = addImage(p, { entry, tick: playback.tick });
+    let cmd = addImage(p, { entry, ...newSpan() });
     if (p.media.some(m => m.sha256 === entry.sha256)) {
       cmd = { ...cmd, commands: cmd.commands.filter(c => c.type !== 'addMedia') };
     }
@@ -251,7 +260,7 @@ async function doImport(file) {
   importing = true; updateDoc();
   playback.pause();
   try {
-    say('inspecting…');
+    say('inspecting\u2026');
     const t = performance.now();
     const { entry, fpsSource } = await session.importFile(file, {
       onProgress: (i, n) => say(`probing frame ${i}/${n}`),
@@ -285,13 +294,28 @@ function arrowStep(dir, e) {
 }
 
 // ---- keyboard ----
+// Ctrl chords map to toolbar buttons and just click them, so the enable rules, the guard and the
+// handlers are the same as for the mouse. They run before the "typing" check, so the browser's own
+// Ctrl+O etc. never fires while the JSON panel has focus. A disabled button swallows the key too.
+function chord(e, key) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  if (key === 'o' && !e.shiftKey) return importBtn;
+  if (key === 'e') return e.shiftKey ? exportBtn : (exportAgainBtn.disabled ? exportBtn : exportAgainBtn);
+  if (key === 'c' && e.shiftKey) return capBtn;
+  if (key === 'r' && e.shiftKey) return rectBtn;
+  if (key === 'i' && e.shiftKey) return imgBtn;
+  return null;
+}
+
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;   // the dialog owns the keyboard
+  const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  const btn = chord(e, key);
+  if (btn) { e.preventDefault(); if (!btn.disabled) btn.click(); return; }
   const tag = e.target.tagName;
   const typing = (tag === 'INPUT' && e.target.type !== 'range') || (tag === 'TEXTAREA' && !e.target.readOnly) || tag === 'SELECT'
     || e.target.isContentEditable;
   if (typing) return;                        // native text editing keeps its own undo
-  const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && key === 'y') { e.preventDefault(); redo(); }
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
