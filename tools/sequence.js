@@ -89,13 +89,26 @@ function subtractSpans(from, to, spans) {
   return out;
 }
 
+// The optional `targets` (clip ids): undefined/null = legacy behaviour (null); otherwise a Set of
+// existing ids. With targets, `follow` is ignored and only listed clips are touched.
+function resolveTargets(project, targets) {
+  if (targets === undefined || targets === null) return null;
+  if (!Array.isArray(targets)) throw new ToolError('targets must be an array of clip ids');
+  const ids = new Set(targets);
+  for (const id of ids) {
+    if (!project.clips.some(c => c.id === id)) throw new ToolError(`no clip with id ${id}`);
+  }
+  return ids;
+}
+
 // Clear+Follow: cut the spans out of every overlay, no shifting.
 // The first surviving piece keeps the id; later pieces are added directly above it.
-function cutOverlays(project, spans) {
+function cutOverlays(project, spans, only = null) {
   const cmds = [];
   let pos = 0; // current array index of the next clip as the batch executes
   for (const c of project.clips) {
     if (c.kind === 'sequence') { pos++; continue; }
+    if (only && !only.has(c.id)) { pos++; continue; }
     const end = clipEnd(c);
     const pieces = subtractSpans(c.start, end, spans);
     if (pieces.length === 0) { cmds.push({ type: 'removeClip', id: c.id }); continue; }
@@ -113,15 +126,17 @@ function cutOverlays(project, spans) {
 }
 
 // Remove+Follow: overlays follow the time map; a straddler shrinks; duration <= 0 removes it.
-function shiftOverlays(project, spans) {
+function shiftOverlays(project, spans, only = null) {
   const m = timeMap(spans);
   const cmds = [];
   for (const c of project.clips) {
     if (c.kind === 'sequence') {
+      if (only) continue;      // targets mode: the content follows its own table; no start remap
       const s = m(c.start);
       if (s !== c.start) cmds.push({ type: 'patchClip', id: c.id, patch: { start: s } });
       continue;
     }
+    if (only && !only.has(c.id)) continue;
     const s = m(c.start);
     const e = m(clipEnd(c));
     if (e <= s) cmds.push({ type: 'removeClip', id: c.id });
@@ -152,16 +167,19 @@ export function splitFrame(project, { tick } = {}) {
   return { type: 'setFrames', id: seq.id, frames };
 }
 
-// Entries in the spans become blank holds; length unchanged. follow: also cut the spans out of overlays.
-export function clearSpans(project, { spans, follow = false } = {}) {
+// Entries in the spans become blank holds; length unchanged. follow: also cut the spans out of all
+// overlays. targets (clip ids) overrides follow: only the listed clips are touched (the sequence's
+// content only if its id is listed; overlays get a hole).
+export function clearSpans(project, { spans, follow = false, targets } = {}) {
   const norm = normalizeSpans(spans);
+  const only = resolveTargets(project, targets);
   const seq = getSequence(project);
   const cmds = [];
-  if (seq) {
+  if (seq && (!only || only.has(seq.id))) {
     const cs = contentSpans(seq, norm);
     if (cs.length) cmds.push(setFramesCmd(seq, cs, clearSpan));
   }
-  if (follow) cmds.push(...cutOverlays(project, norm));
+  if (only || follow) cmds.push(...cutOverlays(project, norm, only));
   return finish(project, cmds);
 }
 
@@ -178,15 +196,18 @@ export function absorbSpans(project, { spans, into = 'previous' } = {}) {
   return finish(project, cmds);
 }
 
-// Entries removed, the table closes up (shorter). follow: overlays follow the time map.
-export function removeSpans(project, { spans, follow = false } = {}) {
+// Entries removed, the table closes up (shorter). follow: overlays and the sequence start follow the
+// time map. targets (clip ids) overrides follow: only the listed clips are touched; a listed overlay
+// follows the time map by itself (shrinks, slides, or disappears); no sequence-start remap.
+export function removeSpans(project, { spans, follow = false, targets } = {}) {
   const norm = normalizeSpans(spans);
+  const only = resolveTargets(project, targets);
   const seq = getSequence(project);
   const cmds = [];
-  if (seq) {
+  if (seq && (!only || only.has(seq.id))) {
     const cs = contentSpans(seq, norm);
     if (cs.length) cmds.push(setFramesCmd(seq, cs, removeSpan));
   }
-  if (follow) cmds.push(...shiftOverlays(project, norm));
+  if (only || follow) cmds.push(...shiftOverlays(project, norm, only));
   return finish(project, cmds);
 }

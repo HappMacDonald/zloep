@@ -263,4 +263,63 @@ t('pruneOrphans only removes media orphaned by the batch, not pre-existing orpha
   assert.deepEqual(cmds, [{ type: 'removeClip', id: 'c2' }, { type: 'removeMedia', sha256: 'B' }]);
 });
 
+// ---- targets (8) ----
+t('clearSpans targets an overlay: hole cut in that overlay only, sequence and others untouched', () => {
+  const p = base({ overlays: [rect(200, 600), rect(100, 300)] });                 // c2, c3
+  const q = exec(p, clearSpans(p, { spans: [[300, 400]], targets: ['c2'] }));
+  assert.deepEqual(table(q), table(p));
+  assert.deepEqual(spanOf(q), [[0, 1000], [200, 300], [400, 600], [100, 300]]);
+  assert.equal(q.clips[1].id, 'c2');
+});
+
+t('clearSpans targets the sequence only: blanks the frames, overlays untouched even with follow', () => {
+  const p = base({ overlays: [rect(200, 600)] });
+  const q = exec(p, clearSpans(p, { spans: [[200, 400]], follow: true, targets: ['c1'] }));
+  assert.ok(seqOf(q).frames.some(f => f.sourceFrame === null));
+  assert.equal(clipEnd(seqOf(q)), 1000);
+  assert.deepEqual(spanOf(q), [[0, 1000], [200, 600]]);
+});
+
+t('removeSpans targets an overlay: it shortens, the sequence and other overlays are untouched', () => {
+  const p = base({ overlays: [rect(200, 600), rect(100, 300)] });
+  const q = exec(p, removeSpans(p, { spans: [[300, 400]], targets: ['c2'] }));
+  assert.deepEqual(table(q), table(p));
+  assert.deepEqual(spanOf(q), [[0, 1000], [200, 500], [100, 300]]);
+});
+
+t('removeSpans on a target overlay starting inside the span pulls its start back', () => {
+  const p = base({ overlays: [rect(200, 600)] });
+  const q = exec(p, removeSpans(p, { spans: [[100, 300]], targets: ['c2'] }));
+  assert.deepEqual(table(q), table(p));
+  assert.deepEqual(spanOf(q)[1], [100, 400]);
+});
+
+t('removeSpans on a target overlay entirely after the span slides it left', () => {
+  const p = base({ overlays: [rect(700, 900)] });
+  const q = exec(p, removeSpans(p, { spans: [[200, 300]], targets: ['c2'] }));
+  assert.deepEqual(spanOf(q)[1], [600, 800]);
+});
+
+t('removeSpans targets the sequence only: it shortens, overlays and its start are untouched even with follow', () => {
+  const p = base({ overlays: [rect(500, 900)] });
+  const q = exec(p, removeSpans(p, { spans: [[200, 400]], follow: true, targets: ['c1'] }));
+  assert.deepEqual(spanOf(q), [[0, 800], [500, 900]]);
+  assert.equal(seqOf(q).start, 0);
+});
+
+t('targets: unknown id, empty list and no-effect targets are ToolErrors', () => {
+  const p = base({ overlays: [rect(100, 200)] });
+  throwsTool(() => removeSpans(p, { spans: [[500, 600]], targets: ['c9'] }), /no clip/);
+  throwsTool(() => removeSpans(p, { spans: [[500, 600]], targets: [] }), /nothing to do/);
+  throwsTool(() => removeSpans(p, { spans: [[500, 600]], targets: ['c2'] }), /nothing to do/);
+  throwsTool(() => clearSpans(p, { spans: [[500, 600]], targets: ['c2'] }), /nothing to do/);
+});
+
+t('removeSpans targeting an overlay that vanishes prunes its orphaned media', () => {
+  const p = base({ media: [entry('B', 1)], overlays: [img('B', 200, 300)] });
+  const q = exec(p, removeSpans(p, { spans: [[200, 300]], targets: ['c2'] }));
+  assert.equal(q.clips.length, 1);
+  assert.equal(q.media.some(m => m.sha256 === 'B'), false);
+});
+
 console.log(`${passed} passed`);
