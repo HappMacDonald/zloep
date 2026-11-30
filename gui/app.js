@@ -390,6 +390,13 @@ addEventListener('keydown', e => {
   }
 });
 
+// Closing or reloading the tab destroys the document and nothing is saved yet: let Chrome ask first.
+// Only when there is something to lose (undoable edits or an unapplied panel draft), so reloading right
+// after an import, which is the dev loop, stays prompt-free.
+addEventListener('beforeunload', e => {
+  if (rawHistory.canUndo || panel.isDirty()) { e.preventDefault(); e.returnValue = ''; }
+});
+
 // ---- drop anywhere ----
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', e => { if (e.relatedTarget === null) document.body.classList.remove('dragging'); });

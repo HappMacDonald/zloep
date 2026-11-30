@@ -80,10 +80,13 @@ function isolate(t, from, to) {
   return { u, i: s.indexOf(from), j: s.indexOf(to) };
 }
 
-// Clear: entries in the span become blank holds (sourceFrame null); durations and boundaries kept.
+// Clear: the span becomes ONE blank hold of the same total length (entries straddling the ends are
+// split first; blanks outside the span are left alone).
 export function clearSpan(t, from, to) {
   const { u, i, j } = isolate(t, from, to);
-  return u.map((f, k) => (k >= i && k < j ? { ...f, sourceFrame: null } : f));
+  const s = tableStarts(u);
+  if (s[j] === s[i]) throw new RangeError(`empty span ${from}..${to}`);
+  return [...u.slice(0, i), { sourceFrame: null, durationTicks: s[j] - s[i] }, ...u.slice(j)];
 }
 
 // Remove: entries in the span are deleted; the table closes up (shorter by to-from).
