@@ -97,13 +97,13 @@ t('splitEntryAt', () => {
   for (const at of [-1, 201, 1.5]) assert.throws(() => splitEntryAt(tb, at), RangeError);
   assert.deepEqual(du(tb), [100, 100]);          // input untouched
 });
-t('clearSpan: aligned and unaligned', () => {
+t('clearSpan: the span becomes ONE blank hold (aligned and unaligned)', () => {
   const a = clearSpan(T4(), 100, 300);
-  assert.deepEqual(sf(a), [0, null, null, 3]);
-  assert.deepEqual(du(a), [100, 100, 100, 100]);
+  assert.deepEqual(sf(a), [0, null, 3]);
+  assert.deepEqual(du(a), [100, 200, 100]);
   const b = clearSpan(T4(), 150, 250);
-  assert.deepEqual(sf(b), [0, 1, null, null, 2, 3]);
-  assert.deepEqual(du(b), [100, 50, 50, 50, 50, 100]);
+  assert.deepEqual(sf(b), [0, 1, null, 2, 3]);
+  assert.deepEqual(du(b), [100, 50, 100, 50, 100]);
   assert.equal(tableDuration(b), 400);
 });
 t('removeSpan: aligned, unaligned, everything', () => {

@@ -71,21 +71,21 @@ t('timeMap subtracts the removed measure below t', () => {
 });
 
 // ---- clearSpans (8) ----
-t('clearSpans turns entries into blank holds, length unchanged, overlays untouched', () => {
+t('clearSpans turns the span into one blank hold, length unchanged, overlays untouched', () => {
   const p = base({ overlays: [rect(0, 1000)] });
   const q = exec(p, clearSpans(p, { spans: [[200, 400]] }));
-  assert.deepEqual(table(q).slice(0, 5), [[0, 100], [1, 100], [null, 100], [null, 100], [4, 100]]);
-  assert.equal(seqOf(q).frames.length, 10);
+  assert.deepEqual(table(q).slice(0, 4), [[0, 100], [1, 100], [null, 200], [4, 100]]);
+  assert.equal(seqOf(q).frames.length, 9);
   assert.equal(clipEnd(seqOf(q)), 1000);
   assert.deepEqual(q.clips[1], p.clips[1]);
 });
 
-t('clearSpans with an unaligned span splits entries at both ends', () => {
+t('clearSpans with an unaligned span splits entries at both ends and makes one blank hold', () => {
   const p = base();
   const q = exec(p, clearSpans(p, { spans: [[250, 450]] }));
-  assert.equal(seqOf(q).frames.length, 12);
-  assert.deepEqual(table(q).slice(0, 8),
-    [[0, 100], [1, 100], [2, 50], [null, 50], [null, 100], [null, 50], [4, 50], [5, 100]]);
+  assert.equal(seqOf(q).frames.length, 10);
+  assert.deepEqual(table(q).slice(0, 6),
+    [[0, 100], [1, 100], [2, 50], [null, 200], [4, 50], [5, 100]]);
   assert.equal(clipEnd(seqOf(q)), 1000);
 });
 
@@ -95,11 +95,10 @@ t('clearSpans handles several unsorted spans', () => {
   assert.deepEqual(table(q).map(f => f[0]), [0, null, 2, 3, 4, 5, null, 7, 8, 9]);
 });
 
-t('clearSpans can clear everything and keeps the media', () => {
+t('clearSpans can clear everything (one blank hold) and keeps the media', () => {
   const p = base();
   const q = exec(p, clearSpans(p, { spans: [[0, 1000]] }));
-  assert.equal(seqOf(q).frames.length, 10);
-  assert.ok(table(q).every(([s, d]) => s === null && d === 100));
+  assert.deepEqual(table(q), [[null, 1000]]);
   assert.deepEqual(q.media.map(m => m.sha256), ['A']);
 });
 

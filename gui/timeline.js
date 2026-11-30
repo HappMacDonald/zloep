@@ -10,9 +10,11 @@ import { msForTick } from './clock.js';
 import { snapTick, frameTicks } from '../engine/time.js';
 import { snapTime } from '../engine/query.js';
 import { projectDuration } from '../engine/project.js';
+import { blankGradient } from './blankruns.js';
 
 const HEADROOM = 0.1;
 const SNAP_PX = 6;    // range edges snap to cut points / playhead / grid within this many pixels
+const BLANK_COLOR = '#0e141b';    // blank holds on the sequence bar: a near-black "hole" over the blue
 const pct = f => `${+(f * 100).toFixed(4)}%`;   // number -> string drops trailing zeros, matching browser serialization
 const LABELS = { move: 'Move clip', 'trim-start': 'Trim clip start', 'trim-end': 'Trim clip end' };
 
@@ -78,6 +80,10 @@ export function createTimeline({ history, selection, range, playback }) {
       setStyle(e.bar, 'left', pct(left));
       setStyle(e.bar, 'width', pct(tickToFrac(view, r.end) - left));
       setText(e.label, r.label);
+      if (r.kind === 'sequence') {   // frames are immutable, so their identity is the cache key
+        const seq = project.clips.find(c => c.id === r.id);
+        if (e.frames !== seq.frames) { e.frames = seq.frames; e.bar.style.backgroundImage = blankGradient(seq.frames, BLANK_COLOR); }
+      }
       const tip = `${r.kind}${r.label ? ' \u00b7 ' + r.label : ''}\n`
         + `${msForTick(s, r.start).toFixed(0)}\u2013${msForTick(s, r.end).toFixed(0)} ms`;
       if (e.bar.title !== tip) e.bar.title = tip;
