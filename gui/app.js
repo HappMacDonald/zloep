@@ -76,7 +76,7 @@ const imgInput = h('input', { type: 'file', accept: 'image/*', style: { display:
 const importBtn = h('button', { title: 'Import (Ctrl+O)', onClick: () => guard.run(() => fileInput.click()) }, 'Import\u2026');
 const capBtn = h('button', { title: 'Add caption (Ctrl+Shift+C)', onClick: () => addOverlay('caption') }, 'Add caption');
 const rectBtn = h('button', { title: 'Add rect (Ctrl+Shift+R)', onClick: () => addOverlay('rect') }, 'Add rect');
-const imgBtn = h('button', { title: 'Add image (Ctrl+Shift+I)', onClick: () => guard.run(() => imgInput.click()) }, 'Add image\u2026');
+const imgBtn = h('button', { title: 'Add image', onClick: () => guard.run(() => imgInput.click()) }, 'Add image\u2026');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
 const exportBtn = h('button', { title: 'Export, always asks where (Ctrl+Shift+E)', disabled: true, onClick: () => exportJob.start() }, 'Export\u2026');
@@ -185,13 +185,13 @@ function doAdd(label, cmd) {
   });
 }
 
-// Where a new overlay goes: the range if there is one, else the whole sequence clip.
-// Used as-is (no snapping, no clamping), like every other tool span.
+// Where a new overlay goes: the range if there is one, else the selected clip's span, else the
+// whole sequence clip. Used as-is (no snapping, no clamping), like every other tool span.
 function newSpan() {
   const r = range.value;
   if (r) return { tick: r.from, duration: r.to - r.from };
-  const seq = history.present.clips.find(c => c.kind === 'sequence');
-  return seq ? { tick: seq.start, duration: clipDuration(seq) } : { tick: 0 };
+  const c = selectedClip() ?? history.present.clips.find(k => k.kind === 'sequence');
+  return c ? { tick: c.start, duration: clipDuration(c) } : { tick: 0 };
 }
 
 function addOverlay(kind) {
@@ -303,7 +303,7 @@ function chord(e, key) {
   if (key === 'e') return e.shiftKey ? exportBtn : (exportAgainBtn.disabled ? exportBtn : exportAgainBtn);
   if (key === 'c' && e.shiftKey) return capBtn;
   if (key === 'r' && e.shiftKey) return rectBtn;
-  if (key === 'i' && e.shiftKey) return imgBtn;
+  // if (key === 'i' && e.shiftKey) return imgBtn;
   return null;
 }
 
