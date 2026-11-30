@@ -13,7 +13,7 @@ import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.j
 import { projectDuration, clipDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
-import { splitFrame } from '../tools/sequence.js';
+import { splitFrame, clearSpans, absorbSpans, removeSpans } from '../tools/sequence.js';
 import { createExportJob } from './exportjob.js';
 
 const envInfo = checkEnv();
@@ -83,9 +83,14 @@ const exportBtn = h('button', { title: 'Export, always asks where (Ctrl+Shift+E)
 const exportAgainBtn = h('button', { disabled: true, onClick: () => exportJob.start({ again: true }) }, 'Export again');
 const cancelBtn = h('button', { class: 'hidden', onClick: () => exportJob.cancel() }, 'Cancel export');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
-const delBtn = h('button', { onClick: () => deleteSelected() }, 'Delete');
+const delBtn = h('button', { title: 'Delete the selected overlay', onClick: () => deleteSelected() }, 'Delete');
 const raiseBtn = h('button', { onClick: () => moveSelected('raise') }, 'Raise');
 const lowerBtn = h('button', { onClick: () => moveSelected('lower') }, 'Lower');
+const clearBtn = h('button', { title: 'Replace the range with blank holds (same length)', onClick: () => rangeVerb('clear') }, 'Clear');
+const absorbPrevBtn = h('button', { title: 'Delete the range frames; the previous hold grows (same length)', onClick: () => rangeVerb('absorb-prev') }, 'Absorb \u25C0');
+const absorbNextBtn = h('button', { title: 'Delete the range frames; the next hold grows (same length)', onClick: () => rangeVerb('absorb-next') }, 'Absorb \u25B6');
+const removeBtn = h('button', { title: 'Delete the range and close up (shorter). Delete key when a range exists', onClick: () => rangeVerb('remove') }, 'Remove');
+const allLayers = h('input', { type: 'checkbox', checked: true, onChange: () => { allLayers.blur(); updateRangeBar(); } });
 const envText = h('span', { class: 'env' });
 const status = h('span', { class: 'status' });
 const renderStatus = h('span', { class: 'status dim' });
@@ -103,6 +108,8 @@ document.getElementById('app').append(
   h('div', { class: 'stage' }, canvas, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel, h('label', {}, cropCheck, ' Preview crop')),
   timeline.el,
+  h('div', { class: 'bar' }, h('span', { class: 'status dim' }, 'Range:'), clearBtn, absorbPrevBtn, absorbNextBtn, removeBtn,
+    h('label', { title: 'On: act on every layer. Off: act only on the selected clip' }, allLayers, ' All layers')),
   h('div', { class: 'bar' }, splitBtn, delBtn, raiseBtn, lowerBtn),
   panel.el,
   h('div', { class: 'bar' }, status, renderStatus, exportStatus),
@@ -151,11 +158,13 @@ function updateEdit() {
 history.subscribe(() => {
   playback.clamp();
   selection.reconcile(history.present);
-  updateDoc(); updateEdit(); updateTransport(); updateCrop();
+  updateDoc(); updateEdit(); updateRangeBar(); updateTransport(); updateCrop();
   timeline.update(getProject());
   preview.invalidate();
 });
 selection.subscribe(updateEdit);
+selection.subscribe(updateRangeBar);
+range.subscribe(updateRangeBar);
 
 // Show the cropped result by clipping the canvas, in percentages of its own box (independent of CSS
 // scaling, HiDPI and page zoom). Settings crop null = no clip.
@@ -251,6 +260,44 @@ function moveSelected(dir) {
   const c = selectedClip();
   if (c) doTool(dir === 'raise' ? 'Raise layer' : 'Lower layer', p => moveLayer(p, { id: c.id, dir }));
 }
+// Range action row: verbs need a range; Absorb also needs the sequence to be a target.
+function updateRangeBar() {
+  const p = history.present;
+  const sel = p.clips.find(c => c.id === selection.id) ?? null;
+  const has = !!range.value && p.clips.length > 0;
+  const anyTarget = allLayers.checked || !!sel;
+  const seqTarget = allLayers.checked || sel?.kind === 'sequence';
+  clearBtn.disabled = removeBtn.disabled = !(has && anyTarget);
+  absorbPrevBtn.disabled = absorbNextBtn.disabled = !(has && seqTarget);
+}
+
+const RANGE_LABELS = { clear: 'Clear range', remove: 'Remove range',
+  'absorb-prev': 'Absorb range into previous', 'absorb-next': 'Absorb range into next' };
+
+// One undo step. All layers: follow:true (legacy behaviour). Otherwise only the selected clip is a target.
+// Remove clears the range afterwards (it no longer means anything); Clear/Absorb keep it.
+function rangeVerb(verb) {
+  guard.run(() => {
+    const r = range.value; if (!r) return;
+    const spans = [[r.from, r.to]];
+    const sel = selectedClip();
+    const scope = allLayers.checked ? { follow: true } : { targets: sel ? [sel.id] : [] };
+    try {
+      const p = history.present;
+      const cmd = verb === 'clear' ? clearSpans(p, { spans, ...scope })
+        : verb === 'remove' ? removeSpans(p, { spans, ...scope })
+        : absorbSpans(p, { spans, into: verb === 'absorb-prev' ? 'previous' : 'next' });
+      history.do(cmd, { label: RANGE_LABELS[verb] });
+      say('');
+      if (verb === 'remove') range.clear();
+    } catch (err) { say(String(err.message ?? err)); }
+  });
+}
+
+// Delete/Backspace: with a range (and a target) it removes the range, otherwise the selected overlay.
+function deleteKey() {
+  if (range.value && !removeBtn.disabled) rangeVerb('remove'); else deleteSelected();
+}
 
 // Import replaces the document, so it goes through the guard.
 const importFile = file => guard.run(() => doImport(file));
@@ -320,7 +367,7 @@ addEventListener('keydown', e => {
   else if (mod && key === 'y') { e.preventDefault(); redo(); }
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
   else if (!mod && key === 's') { e.preventDefault(); splitSelected(); }
-  else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteSelected(); }
+  else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteKey(); }
   else if (key === 'escape') { if (!timeline.cancelDrag() && !range.clear()) selection.clear(); }
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
