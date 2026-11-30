@@ -49,3 +49,9 @@ canvas { background: repeating-conic-gradient(#555 0 25%, #444 0 50%) 0 0 / 16px
 .panel .err { color: #d33; min-height: 1.2em; font-size: 12px; white-space: pre-wrap; }
 dialog.confirm { max-width: 28em; }
 dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+/* range band */
+.tl-body { overflow: clip; }   /* a wide band label must not create scroll overflow */
+.tl-range { position: absolute; top: 0; bottom: 0; box-sizing: border-box; z-index: 1; pointer-events: none;
+  background: rgba(90,160,255,.22); border-left: 1px solid rgba(120,180,255,.85); border-right: 1px solid rgba(120,180,255,.85); }
+.tl-range span { position: absolute; left: 3px; bottom: 2px; font-size: 11px; color: #fff;
+  text-shadow: 0 0 3px #000; white-space: nowrap; }

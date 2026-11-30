@@ -4,12 +4,12 @@ import { checkEnv } from '../lib/env.js';
 import { createSession } from './session.js';
 import { createPreview } from './preview.js';
 import { createPlayback } from './playback.js';
-import { createSelection } from './selection.js';
+import { createSelection, createRange } from './selection.js';
 import { createTimeline } from './timeline.js';
 import { createPanel } from './panel.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
-import { msForTick, stepTick } from './clock.js';
+import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
 import { projectDuration } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
@@ -20,6 +20,7 @@ const envInfo = checkEnv();
 const session = createSession();
 const rawHistory = session.history;
 const rawSelection = createSelection();
+const range = createRange();
 let importing = false;
 
 // ---- unapplied-edit guard: components get GATED history/selection; only the panel holds the raw
@@ -59,7 +60,8 @@ const playback = createPlayback({
   onTick: t => { preview.show(t); timeline.setPlayhead(t); updateTransport(); },
   onState: () => updateTransport(),
 });
-const timeline = createTimeline({ history, selection, playback });
+const timeline = createTimeline({ history, selection, range, playback });
+rawHistory.subscribe(() => range.clamp(projectDuration(rawHistory.present)));   // present, not current: a cancelled drag preview must not shrink it
 const exportJob = createExportJob({
   getProject: () => history.present, env: session.env, say: msg => say(msg),
   onProgress: t => setText(exportStatus, t),
@@ -257,6 +259,7 @@ async function doImport(file) {
     exportJob.forget();    // new document: the next export suggests a fresh name
     playback.seek(0);
     timeline.resetView();
+    range.clear();
     const s = history.present.settings;
     setText(info, `${entry.name} · ${entry.type} · ${entry.dimensions.join('×')} · ${entry.frameCount} frames · `
       + `fps ${s.fps.join('/')} (${fpsSource}) · tickRate ${s.tickRate}`);
@@ -265,11 +268,27 @@ async function doImport(file) {
   finally { importing = false; updateDoc(); }
 }
 
+// Arrow keys. Step: grid | Ctrl = sequence boundary | Alt = one tick. Shift extends the range
+// (from its head if one exists, else from the playhead) instead of just moving the playhead.
+function arrowStep(dir, e) {
+  const p = getProject(), s = p.settings, dur = projectDuration(p);
+  playback.pause();
+  const from = e.shiftKey && range.head !== null ? range.head : playback.tick;
+  let next;
+  if (e.altKey) next = from + dir;
+  else if (e.ctrlKey || e.metaKey) next = stepBoundary(sequenceBoundaries(p), from, dir);
+  else next = stepTick(from, frameTicks(s.tickRate, s.fps), dir);
+  if (next === null) return;
+  next = Math.max(0, Math.min(next, dur));
+  if (e.shiftKey) range.set(range.anchor ?? playback.tick, next);
+  playback.seek(next);                                   // seek clamps to 0..duration-1
+}
+
 // ---- keyboard ----
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;   // the dialog owns the keyboard
   const tag = e.target.tagName;
-  const typing = (tag === 'INPUT' && e.target.type !== 'range') || tag === 'TEXTAREA' || tag === 'SELECT'
+  const typing = (tag === 'INPUT' && e.target.type !== 'range') || (tag === 'TEXTAREA' && !e.target.readOnly) || tag === 'SELECT'
     || e.target.isContentEditable;
   if (typing) return;                        // native text editing keeps its own undo
   const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
@@ -278,17 +297,17 @@ addEventListener('keydown', e => {
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
   else if (!mod && key === 's') { e.preventDefault(); splitSelected(); }
   else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteSelected(); }
-  else if (key === 'escape') { if (!timeline.cancelDrag()) selection.clear(); }
+  else if (key === 'escape') { if (!timeline.cancelDrag() && !range.clear()) selection.clear(); }
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
-    const s = getProject().settings;
-    playback.pause();
-    playback.seek(stepTick(playback.tick, frameTicks(s.tickRate, s.fps), key === 'arrowleft' ? -1 : 1));
+    arrowStep(key === 'arrowleft' ? -1 : 1, e);
   }
   else if (key === 'home' || key === 'end') {
     e.preventDefault();
     playback.pause();
-    playback.seek(key === 'home' ? 0 : projectDuration(getProject()) - 1);
+    const dur = projectDuration(getProject());
+    if (e.shiftKey) range.set(range.anchor ?? playback.tick, key === 'home' ? 0 : dur);   // before the seek
+    playback.seek(key === 'home' ? 0 : dur - 1);
   }
 });
 
@@ -306,4 +325,4 @@ setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo
 setClass(envText, 'bad', !envInfo.ok);
 updateDoc(); updateEdit(); updateTransport(); updateCrop(); timeline.update(getProject()); preview.invalidate();
 // console handle (raw, ungated history/selection for debugging)
-window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard, exportJob };
+window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard, exportJob, range };

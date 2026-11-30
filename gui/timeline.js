@@ -13,11 +13,13 @@ const HEADROOM = 0.1;
 const pct = f => `${+(f * 100).toFixed(4)}%`;   // number -> string drops trailing zeros, matching browser serialization
 const LABELS = { move: 'Move clip', 'trim-start': 'Trim clip start', 'trim-end': 'Trim clip end' };
 
-export function createTimeline({ history, selection, playback }) {
+export function createTimeline({ history, selection, range, playback }) {
   const ruler = h('div', { class: 'tl-ruler' });
   const tracks = h('div', { class: 'tl-tracks' });
+  const bandLabel = h('span');
+  const band = h('div', { class: 'tl-range hidden' }, bandLabel);   // pointer-events none; above bars, below playhead
   const playhead = h('div', { class: 'tl-playhead' });
-  const body = h('div', { class: 'tl-body' }, ruler, tracks, playhead);
+  const body = h('div', { class: 'tl-body' }, ruler, tracks, band, playhead);
   const el = h('div', { class: 'timeline hidden' }, body);   // the scroll container
 
   let view = { from: 0, to: 1 }, settings = null, tick = 0, order = '', rulerKey = '';
@@ -73,8 +75,8 @@ export function createTimeline({ history, selection, playback }) {
       setStyle(e.bar, 'left', pct(left));
       setStyle(e.bar, 'width', pct(tickToFrac(view, r.end) - left));
       setText(e.label, r.label);
-      const tip = `${r.kind}${r.label ? ' · ' + r.label : ''}\n`
-        + `${msForTick(s, r.start).toFixed(0)}–${msForTick(s, r.end).toFixed(0)} ms`;
+      const tip = `${r.kind}${r.label ? ' \u00b7 ' + r.label : ''}\n`
+        + `${msForTick(s, r.start).toFixed(0)}\u2013${msForTick(s, r.end).toFixed(0)} ms`;
       if (e.bar.title !== tip) e.bar.title = tip;
     }
     updateSelection();
@@ -82,6 +84,17 @@ export function createTimeline({ history, selection, playback }) {
 
   function updateSelection() {
     for (const [id, e] of rowEls) setClass(e.bar, 'selected', id === selection.id);
+  }
+  
+  function patchRange() {
+    const r = range.value;
+    setClass(band, 'hidden', !r);
+    if (!r || !settings) return;
+    const left = tickToFrac(view, r.from);
+    setStyle(band, 'left', pct(left));
+    setStyle(band, 'width', pct(tickToFrac(view, r.to) - left));
+    const a = msForTick(settings, r.from), b = msForTick(settings, r.to);
+    setText(bandLabel, `${(b - a).toFixed(0)} ms (${a.toFixed(0)}\u2013${b.toFixed(0)})`);
   }
 
   function setPlayhead(t) {
@@ -103,6 +116,7 @@ export function createTimeline({ history, selection, playback }) {
     setStyle(body, 'width', pct(zoom));
     patchRuler();
     patchRows(project);
+    patchRange();
     setPlayhead(tick);
   }
 
@@ -199,6 +213,7 @@ export function createTimeline({ history, selection, playback }) {
     return false;
   }
 
+  range.subscribe(patchRange);
   selection.subscribe(updateSelection);
 
   return { el, update, setPlayhead, resetView, cancelDrag };
