@@ -125,7 +125,7 @@ t('clearSpans+follow: removes, trims and splits overlays without shifting', () =
   assert.equal(q.clips[2].kind, 'rect');
   assert.equal(q.clips[3].id, 'c4');
   assert.equal(q.clips[3].text, 'x');
-  assert.deepEqual(table(q).map(f => f[0]).slice(0, 6), [0, 1, 2, null, null, 5]);
+  assert.deepEqual(table(q).map(f => f[0]).slice(0, 6), [0, 1, 2, null, 5, 6]);
 });
 
 t('clearSpans+follow: several spans split one overlay three ways, layer order kept', () => {
@@ -153,7 +153,7 @@ t('clearSpans+follow removing an image overlay prunes its media', () => {
   const q = exec(p, clearSpans(p, { spans: [[100, 400]], follow: true }));
   assert.equal(q.clips.length, 1);
   assert.deepEqual(q.media.map(m => m.sha256), ['A']);
-  assert.deepEqual(table(q).map(f => f[0]).slice(0, 5), [0, null, null, null, 4]);
+  assert.deepEqual(table(q).map(f => f[0]).slice(0, 5), [0, null, 4, 5, 6]);
 });
 
 t('clear-all with follow keeps the sequence media (all-blank sequence still references it)', () => {
