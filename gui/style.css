@@ -59,3 +59,9 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .tl-body { cursor: crosshair; user-select: none; }
 .tl-ruler { cursor: ew-resize; }
 .tl-bar.sequence { cursor: crosshair; }
+/* stage overlay (stagelayer.js): sits exactly over the canvas, never clipped, click-through for now */
+.stage-layer { position: absolute; z-index: 5; pointer-events: none; }
+.stage-sel { position: absolute; box-sizing: border-box; outline: 1px solid #4af;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); }
+.stage-sel.ghost { outline-style: dashed; box-shadow: none; }
+.stage-sel.off { display: none; }

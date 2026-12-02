@@ -7,6 +7,7 @@ import { createPlayback } from './playback.js';
 import { createSelection, createRange } from './selection.js';
 import { createTimeline } from './timeline.js';
 import { createPanel } from './panel.js';
+import { createStageLayer } from './stagelayer.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
@@ -57,10 +58,14 @@ const preview = createPreview({
 });
 const playback = createPlayback({
   getProject,
-  onTick: t => { preview.show(t); timeline.setPlayhead(t); updateTransport(); },
+  onTick: t => { preview.show(t); timeline.setPlayhead(t); stage.setTick(t); updateTransport(); },
   onState: () => updateTransport(),
 });
 const timeline = createTimeline({ history, selection, range, playback });
+const stage = createStageLayer({
+  canvas, getProject, getSelectedId: () => selection.id,
+  measureText: clip => session.env.generated.measureText(clip),
+});
 rawHistory.subscribe(() => range.clamp(projectDuration(rawHistory.present)));   // present, not current: a cancelled drag preview must not shrink it
 const exportJob = createExportJob({
   getProject: () => history.present, env: session.env, say: msg => say(msg),
@@ -105,7 +110,7 @@ const cropCheck = h('input', { type: 'checkbox', checked: true, onChange: () => 
 
 document.getElementById('app').append(
   h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, exportAgainBtn, cancelBtn, envText),
-  h('div', { class: 'stage' }, canvas, empty),
+  h('div', { class: 'stage' }, canvas, stage.el, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel, h('label', {}, cropCheck, ' Preview crop')),
   timeline.el,
   h('div', { class: 'bar' }, h('span', { class: 'status dim' }, 'Range:'), clearBtn, absorbPrevBtn, absorbNextBtn, removeBtn,
@@ -161,8 +166,10 @@ history.subscribe(() => {
   updateDoc(); updateEdit(); updateRangeBar(); updateTransport(); updateCrop();
   timeline.update(getProject());
   preview.invalidate();
+  stage.update();
 });
 selection.subscribe(updateEdit);
+selection.subscribe(() => stage.update());
 selection.subscribe(updateRangeBar);
 range.subscribe(updateRangeBar);
 
@@ -409,6 +416,6 @@ addEventListener('drop', e => {
 setText(envText, envInfo.ok ? 'env ok' + (envInfo.warnings.length ? ` (${envInfo.warnings.join('; ')})` : '')
   : 'ENV PROBLEMS: ' + envInfo.problems.join('; '));
 setClass(envText, 'bad', !envInfo.ok);
-updateDoc(); updateEdit(); updateTransport(); updateCrop(); timeline.update(getProject()); preview.invalidate();
+updateDoc(); updateEdit(); updateTransport(); updateCrop(); timeline.update(getProject()); preview.invalidate(); stage.update();
 // console handle (raw, ungated history/selection for debugging)
 window.zloep = { session, history: rawHistory, playback, preview, selection: rawSelection, timeline, panel, guard, exportJob, range };
