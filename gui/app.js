@@ -63,7 +63,7 @@ const playback = createPlayback({
 });
 const timeline = createTimeline({ history, selection, range, playback });
 const stage = createStageLayer({
-  canvas, getProject, getSelectedId: () => selection.id,
+  canvas, history, getProject, getSelectedId: () => selection.id,
   measureText: clip => session.env.generated.measureText(clip),
 });
 rawHistory.subscribe(() => range.clamp(projectDuration(rawHistory.present)));   // present, not current: a cancelled drag preview must not shrink it
@@ -383,7 +383,7 @@ addEventListener('keydown', e => {
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
   else if (!mod && key === 's') { e.preventDefault(); splitSelected(); }
   else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteKey(); }
-  else if (key === 'escape') { if (!timeline.cancelDrag() && !range.clear()) selection.clear(); }
+  else if (key === 'escape') { if (!stage.cancelDrag() && !timeline.cancelDrag() && !range.clear()) selection.clear(); }
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
     arrowStep(key === 'arrowleft' ? -1 : 1, e);
