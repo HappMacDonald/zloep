@@ -3,6 +3,7 @@
 // apply(id, patch, key) -> performs the edit (the panel routes it through the gated history).
 import { h, setClass } from './dom.js';
 import { FIELDS, parseField } from './fields.js';
+import { splitColour, withRgb } from './colour.js';
 
 const fmt = v => (v === undefined || v === null ? '' : String(v));
 
@@ -46,8 +47,52 @@ export function createControls({ getClip, apply }) {
     return { row, show };
   }
 
+  // Hex text + native swatch on one value. The swatch only knows '#rrggbb', so it edits the rgb part and
+  // keeps any alpha already in the stored value. A non-hex stored value (red, rgba(...)) shows raw in the
+  // text field with a greyed swatch; the first edit through either control replaces it.
+  function makeColourRow(spec) {
+    const text = h('input', { type: 'text', class: 'hex', size: 9, spellcheck: false, title: '#rgb or #rrggbb' });
+    const sw = h('input', { type: 'color', class: 'swatch' });
+    const row = h('span', { class: 'field' }, spec.label, text, sw);
+
+    const show = clip => {
+      const v = clip ? clip[spec.key] : undefined;
+      const parts = splitColour(v);
+      if (document.activeElement !== text) text.value = fmt(v);
+      const want = parts ? parts.rgb : '#000000';
+      if (sw.value !== want) sw.value = want;
+      setClass(sw, 'unknown', !parts);
+      sw.title = parts ? 'Pick a colour' : 'Not a hex colour; picking replaces it';
+    };
+    const commit = value => {
+      const clip = getClip();
+      if (clip && value !== clip[spec.key]) apply(clip.id, { [spec.key]: value }, spec.key);
+    };
+
+    text.addEventListener('change', () => {
+      const clip = getClip();
+      if (!clip) return;
+      const r = parseField(spec, text.value);
+      if (!r.ok) { text.value = fmt(clip[spec.key]); return; }   // garbage: put the old value back
+      text.value = r.value;                                      // normalised at once
+      commit(r.value);
+    });
+    text.addEventListener('blur', () => show(getClip()));
+    text.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const clip = getClip();
+      text.value = fmt(clip ? clip[spec.key] : undefined);
+      text.blur();
+    });
+    sw.addEventListener('input', () => {                         // fires continuously while the popup is dragged
+      const clip = getClip();
+      if (clip) commit(withRgb(clip[spec.key], sw.value));
+    });
+    return { row, show };
+  }
+
   function build(kind) {
-    const rows = FIELDS[kind].map(makeRow);
+    const rows = FIELDS[kind].map(spec => (spec.type === 'color' ? makeColourRow(spec) : makeRow(spec)));
     const form = h('div', { class: 'form hidden' }, ...rows.map(r => r.row));
     el.append(form);
     return { el: form, rows };

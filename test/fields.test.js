@@ -28,10 +28,20 @@ t('alpha clamps to 0..1 and keeps fractions', () => {
   assert.equal(parseField(a, '0.37').value, 0.37);
 });
 t('field table: rect has size, text and image do not; the sequence has none', () => {
-  assert.deepEqual(FIELDS.rect.map(f => f.key), ['x', 'y', 'width', 'height', 'alpha']);
+  assert.deepEqual(FIELDS.rect.map(f => f.key), ['x', 'y', 'width', 'height', 'fill', 'alpha']);
   assert.deepEqual(FIELDS.text.map(f => f.key), ['x', 'y', 'alpha']);
   assert.deepEqual(FIELDS.image.map(f => f.key), ['x', 'y', 'alpha']);
   assert.equal(FIELDS.sequence, undefined);
+});
+t('parseField colour', () => {
+  const spec = FIELDS.rect.find(s => s.key === 'fill');
+  assert.deepEqual(parseField(spec, ' #F00 '), { ok: true, value: '#ff0000' });
+  assert.deepEqual(parseField(spec, 'red'), { ok: false });
+});
+t('fill fields exist for rect and text only', () => {
+  assert.ok(FIELDS.rect.some(s => s.key === 'fill' && s.type === 'color'));
+  assert.ok(FIELDS.text.some(s => s.key === 'fill' && s.type === 'color'));
+  assert.ok(!FIELDS.image.some(s => s.key === 'fill'));
 });
 
 console.log(`${n} passed`);

@@ -99,3 +99,6 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .stage-hole { position: absolute; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); }
 .stage-sel.cropping { outline-color: #fc4; }
 .stage-sel.cropping:focus { outline-color: #fe8; }
+.panel .field input.hex { width: 7em; font: 12px Consolas, monospace; }
+.panel .field input.swatch { width: 2.4em; height: 1.7em; padding: 0; }
+.panel .field input.swatch.unknown { opacity: 0.4; }
