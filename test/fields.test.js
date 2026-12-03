@@ -28,8 +28,8 @@ t('alpha clamps to 0..1 and keeps fractions', () => {
   assert.equal(parseField(a, '0.37').value, 0.37);
 });
 t('field table: rect has size, text and image do not; the sequence has none', () => {
-  assert.deepEqual(FIELDS.rect.map(f => f.key), ['x', 'y', 'width', 'height', 'fill', 'alpha']);
-  assert.deepEqual(FIELDS.text.map(f => f.key), [ 'x', 'y', 'fill', 'alpha' ]);
+  assert.deepEqual(FIELDS.rect.map(f => f.key), [ 'x', 'y', 'width', 'height', 'fill', 'alpha' ]);
+  assert.deepEqual(FIELDS.text.map(f => f.key), ['text', 'x', 'y', 'fill', 'alpha', 'fontSize', 'fontWeight', 'fontFamily']);
   assert.deepEqual(FIELDS.image.map(f => f.key), ['x', 'y', 'alpha']);
   assert.equal(FIELDS.sequence, undefined);
 });
@@ -42,6 +42,30 @@ t('fill fields exist for rect and text only', () => {
   assert.ok(FIELDS.rect.some(s => s.key === 'fill' && s.type === 'color'));
   assert.ok(FIELDS.text.some(s => s.key === 'fill' && s.type === 'color'));
   assert.ok(!FIELDS.image.some(s => s.key === 'fill'));
+});
+const specOf = key => FIELDS.text.find(s => s.key === key);
+t('parseField choice accepts only listed weights', () => {
+  const spec = specOf('fontWeight');
+  assert.deepEqual(parseField(spec, 'bold'), { ok: true, value: 'bold' });
+  assert.deepEqual(parseField(spec, 700), { ok: true, value: '700' });
+  assert.deepEqual(parseField(spec, 'heavy'), { ok: false });
+});
+t('parseField family trims and refuses empty', () => {
+  const spec = specOf('fontFamily');
+  assert.deepEqual(parseField(spec, '  Arial  '), { ok: true, value: 'Arial' });
+  assert.deepEqual(parseField(spec, 'Arial, serif'), { ok: true, value: 'Arial, serif' });
+  assert.deepEqual(parseField(spec, '   '), { ok: false });
+});
+t('parseField text keeps everything, even empty', () => {
+  const spec = specOf('text');
+  assert.deepEqual(parseField(spec, 'a\nb '), { ok: true, value: 'a\nb ' });
+  assert.deepEqual(parseField(spec, ''), { ok: true, value: '' });
+});
+t('font size is an int >= 1 with a soft slider range', () => {
+  const spec = specOf('fontSize');
+  assert.equal(parseField(spec, ' 0 ').value, 1);
+  assert.equal(parseField(spec, '48.6').value, 49);
+  assert.deepEqual(spec.slider, { min: 8, max: 200, step: 1 });
 });
 
 console.log(`${n} passed`);

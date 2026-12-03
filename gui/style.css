@@ -102,3 +102,7 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .panel .field input.hex { width: 7em; font: 12px Consolas, monospace; }
 .panel .field input.swatch { width: 2.4em; height: 1.7em; padding: 0; }
 .panel .field input.swatch.unknown { opacity: 0.4; outline: 1px dashed #c33; }
+.panel .field.wide { flex: 1 1 100%; align-items: flex-start; }
+.panel .field textarea.captext { flex: 1; min-width: 20em; font: 13px/1.3 sans-serif; }
+.panel .field input.family { width: 14em; }
+.panel .fontstatus { color: #666; font-size: 12px; }

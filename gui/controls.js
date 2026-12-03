@@ -1,9 +1,10 @@
 // The Controls tab body: one small form per overlay kind, built lazily once and patched in place.
 // getClip() -> the selected overlay as the GUI should show it (preview-aware) or null;
 // apply(id, patch, key) -> performs the edit (the panel routes it through the gated history).
-import { h, setClass } from './dom.js';
+import { h, setText, setClass } from './dom.js';
 import { FIELDS, parseField } from './fields.js';
 import { splitColour, withRgb, fromCanvasColour } from './colour.js';
+import { createFontList } from './fontlist.js';
 
 const fmt = v => (v === undefined || v === null ? '' : String(v));
 
@@ -21,16 +22,22 @@ function resolveCss(value) {
 export function createControls({ getClip, apply }) {
   const el = h('div', { class: 'controls' });
   const forms = new Map();                   // kind -> { el, rows: [{ show(clip) }] }
+  const fonts = createFontList();
 
+  // Every row is { row, show(clip) }. show() patches the widgets from the clip and never overwrites a
+  // field that has focus (that would clobber what is being typed).
+
+  // Numbers (int / alpha), with an optional slider.
   function makeRow(spec) {
-    const isAlpha = spec.type === 'alpha';
-    const num = h('input', { type: 'number', class: 'num', step: isAlpha ? 0.05 : 1, min: spec.min, max: spec.max });
-    const range = isAlpha ? h('input', { type: 'range', min: 0, max: 1, step: 0.01 }) : null;
+    const num = h('input', { type: 'number', class: 'num', step: spec.type === 'alpha' ? 0.05 : 1, min: spec.min, max: spec.max });
+    const range = spec.slider
+      ? h('input', { type: 'range', min: spec.slider.min, max: spec.slider.max, step: spec.slider.step })
+      : null;
     const row = h('label', { class: 'field' }, spec.label, num, range);
 
     const show = clip => {
       const v = clip ? clip[spec.key] : undefined;
-      if (document.activeElement !== num) num.value = fmt(v);    // never clobber what is being typed
+      if (document.activeElement !== num) num.value = fmt(v);
       if (range) range.value = fmt(v);
     };
     const commit = text => {
@@ -107,8 +114,82 @@ export function createControls({ getClip, apply }) {
     return { row, show };
   }
 
+  // A select over spec.options. A stored value that isn't listed (e.g. the number 700 from JSON) gets a
+  // temporary extra option so that it is shown rather than lost.
+  function makeChoiceRow(spec) {
+    const sel = h('select', { class: 'choice' }, ...spec.options.map(o => h('option', { value: o }, o)));
+    const row = h('span', { class: 'field' }, spec.label, sel);
+    let extra = null;
+
+    const show = clip => {
+      const v = clip ? fmt(clip[spec.key]) : '';
+      if (v !== '' && !spec.options.includes(v)) {
+        extra ??= sel.appendChild(h('option', {}));
+        extra.value = v;
+        setText(extra, v);
+      } else if (extra) { extra.remove(); extra = null; }
+      sel.value = v;
+    };
+    sel.addEventListener('change', () => {
+      const clip = getClip();
+      if (!clip) return;
+      const r = parseField(spec, sel.value);
+      if (!r.ok) { show(clip); return; }
+      if (r.value !== clip[spec.key]) apply(clip.id, { [spec.key]: r.value }, spec.key);
+    });
+    return { row, show };
+  }
+
+  // Free text with a datalist of installed fonts and the "Load installed fonts" button. Commits on change.
+  function makeFamilyRow(spec) {
+    const text = h('input', { type: 'text', class: 'family', size: 20, spellcheck: false, title: 'A family name, or a comma-separated list' });
+    text.setAttribute('list', fonts.datalist.id);                // input.list is read-only: attribute only
+    const row = h('span', { class: 'field' }, spec.label, text, fonts.button, fonts.status, fonts.datalist);
+
+    const show = clip => {
+      if (document.activeElement !== text) text.value = fmt(clip ? clip[spec.key] : undefined);
+    };
+    text.addEventListener('change', () => {
+      const clip = getClip();
+      if (!clip) return;
+      const r = parseField(spec, text.value);
+      if (!r.ok) { text.value = fmt(clip[spec.key]); return; }
+      text.value = r.value;
+      if (r.value !== clip[spec.key]) apply(clip.id, { [spec.key]: r.value }, spec.key);
+    });
+    text.addEventListener('blur', () => show(getClip()));
+    text.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const clip = getClip();
+      text.value = fmt(clip ? clip[spec.key] : undefined);
+      text.blur();
+    });
+    fonts.loadIfGranted();
+    return { row, show };
+  }
+
+  // Multi-line text. Commits live on every input (one undo step per typing burst via the coalesceKey), so the
+  // preview follows the typing. The global key handler already ignores TEXTAREA, so keys stay local.
+  function makeTextRow(spec) {
+    const ta = h('textarea', { class: 'captext', rows: 2, spellcheck: false });
+    const row = h('span', { class: 'field wide' }, spec.label, ta);
+
+    const show = clip => {
+      if (document.activeElement !== ta) ta.value = fmt(clip ? clip[spec.key] : undefined);
+    };
+    ta.addEventListener('input', () => {
+      const clip = getClip();
+      if (!clip) return;
+      const r = parseField(spec, ta.value);
+      if (r.ok && r.value !== clip[spec.key]) apply(clip.id, { [spec.key]: r.value }, spec.key);
+    });
+    ta.addEventListener('blur', () => show(getClip()));
+    return { row, show };
+  }
+
   function build(kind) {
-    const rows = FIELDS[kind].map(spec => (spec.type === 'color' ? makeColourRow(spec) : makeRow(spec)));
+    const makers = { color: makeColourRow, choice: makeChoiceRow, family: makeFamilyRow, text: makeTextRow };
+    const rows = FIELDS[kind].map(spec => (makers[spec.type] ?? makeRow)(spec));
     const form = h('div', { class: 'form hidden' }, ...rows.map(r => r.row));
     el.append(form);
     return { el: form, rows };
