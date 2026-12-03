@@ -93,3 +93,9 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .panel .field { display: inline-flex; gap: 6px; align-items: center; }
 .panel .field input.num { width: 6em; }
 .panel .field input[type=range] { width: 10em; }
+/* crop mode: dimmed outside (the hole's giant shadow is clipped to the canvas by .stage-dim), yellow box */
+.stage-dim { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.stage-dim.off { display: none; }
+.stage-hole { position: absolute; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); }
+.stage-sel.cropping { outline-color: #fc4; }
+.stage-sel.cropping:focus { outline-color: #fe8; }

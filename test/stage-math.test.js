@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { frameOf, visibleAt, overlayBounds, boxPercent, clientToProject,
-  overhangRange, bestSnap, moveBox, resizeBox } from '../gui/stage-math.js';
+  overhangRange, bestSnap, moveBox, resizeBox, cropFromBox } from '../gui/stage-math.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok', name); };
@@ -180,6 +180,24 @@ t('resizeBox: aspect lock never shrinks either side below 1 px', () => {
 });
 t('resizeBox: integer edges', () => {
   assert.deepEqual(box(rs({ handle: 'e', dx: 3.4, free: true })), [100, 100, 203, 100]);
+});
+
+t('moveBox with `inside` stays entirely within it (no overhang)', () => {
+  const r = moveBox({ start: { x: 10, y: 10, width: 100, height: 50 }, dx: -50, dy: 5000, frame: F, thr: 0,
+    free: true, inside: F });
+  assert.deepEqual([r.x, r.y], [0, 950]);
+});
+t('resizeBox with `inside` stops at its edges', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: 5000, free: true, inside: F })), [100, 100, 900, 100]);
+  assert.deepEqual(box(rs({ handle: 'w', dx: -5000, free: true, inside: F })), [0, 100, 300, 100]);
+});
+t('resizeBox aspect lock with `inside`: either axis may hit the wall first', () => {
+  assert.deepEqual(box(rs({ handle: 'se', dx: 5000, dy: 0, shift: true, free: true, inside: F })), [100, 100, 900, 450]);
+  assert.deepEqual(box(rs({ handle: 'se', dx: 0, dy: 5000, shift: true, free: true, inside: F })), [100, 100, 900, 450]);
+});
+t('cropFromBox: the full canvas becomes null', () => {
+  assert.equal(cropFromBox({ x: 0, y: 0, width: 640, height: 360 }, 640, 360), null);
+  assert.deepEqual(cropFromBox({ x: 0, y: 0, width: 600, height: 360 }, 640, 360), { x: 0, y: 0, width: 600, height: 360 });
 });
 
 console.log(`${n} passed`);

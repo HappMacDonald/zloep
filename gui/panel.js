@@ -10,6 +10,7 @@ import { deepEqual } from '../engine/canon.js';
 import { settingsView, settingsCommand } from './settings-edit.js';
 import { FIELDS } from './fields.js';
 import { createControls } from './controls.js';
+import { createCropControls } from './cropctl.js';
 
 const pretty = v => JSON.stringify(v, null, 2);
 const valueOf = s => (s.kind === 'settings' ? settingsView(s.obj) : s.obj);   // what the user edits
@@ -17,7 +18,7 @@ const textOf = s => pretty(s.kind === 'sequence' ? { ...s.obj, frames: `[${s.obj
 const titleOf = s => (s.kind === 'settings' ? 'project settings'
   : `${s.kind} ${s.key}${s.kind === 'sequence' ? ' (read-only)' : ''}`);
 
-export function createPanel({ history, selection }) {
+export function createPanel({ history, selection, cropMode }) {
   let gated = history;                  // replaced by attach()
   let guardRun = fn => fn();            // replaced by attach()
   let tab = 'controls';                 // the user's choice; the effective tab is 'json' without controls
@@ -49,7 +50,15 @@ export function createPanel({ history, selection }) {
       } catch (e) { setText(cerr, String(e.message ?? e)); }
     },
   });
-  const ctrlView = h('div', { class: 'ctrlview' }, controls.el, cerr);
+  const cropctl = createCropControls({
+    getSettings: () => history.current.settings, cropMode,
+    clearCrop: () => {
+      try { gated.do({ type: 'setSettings', patch: { crop: null } }, { label: 'Clear crop' }); setText(cerr, ''); }
+      catch (e) { setText(cerr, String(e.message ?? e)); }
+    },
+  });
+  const updateControls = () => { controls.update(); cropctl.update(!!baseline && baseline.kind === 'settings'); };
+  const ctrlView = h('div', { class: 'ctrlview' }, controls.el, cropctl.el, cerr);
   const jsonView = h('div', { class: 'jsonview' }, ta, err);
   const el = h('div', { class: 'panel hidden' },
     h('div', { class: 'head' }, title, tabs, flag, applyBtn, revertBtn), ctrlView, jsonView);
@@ -76,7 +85,7 @@ export function createPanel({ history, selection }) {
   const isDirty = () => dirtyAgainst(baseline);
 
   function layout() {         // which tab is showing
-    const has = !!(baseline && FIELDS[baseline.kind]);
+    const has = !!(baseline && (FIELDS[baseline.kind] || baseline.kind === 'settings'));
     const et = has ? tab : 'json';
     setClass(tabs, 'hidden', !has);
     setClass(tabControls, 'active', et === 'controls');
@@ -88,7 +97,7 @@ export function createPanel({ history, selection }) {
   }
   function showTab(name) {
     if (name === tab) return;
-    guardRun(() => { tab = name; layout(); controls.update(); });   // leaving a dirty JSON draft asks first
+    guardRun(() => { tab = name; if (name === 'json') cropMode.set(false); layout(); updateControls(); });
   }
 
   function sync() {   // patch labels and buttons from the draft state
@@ -145,10 +154,11 @@ export function createPanel({ history, selection }) {
 
   history.subscribe(refresh);
   selection.subscribe(refresh);
-  history.subscribe(() => controls.update());
-  selection.subscribe(() => controls.update());
+  history.subscribe(updateControls);
+  selection.subscribe(updateControls);
+  cropMode.subscribe(updateControls);
   refresh();
-  controls.update();
+  updateControls();
 
   return {
     el, isDirty, discard,

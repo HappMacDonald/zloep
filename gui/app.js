@@ -11,6 +11,7 @@ import { createStageLayer } from './stagelayer.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
+import { createCropMode } from './cropmode.js';
 import { projectDuration, clipDuration, clipEnd } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
 import { addCaption, addRect, addImage, deleteClip, moveLayer, splitAt } from '../tools/clips.js';
@@ -27,7 +28,8 @@ let importing = false;
 // ---- unapplied-edit guard: components get GATED history/selection; only the panel holds the raw
 // history (its Apply must not trigger its own guard). Blanket rule: while the panel draft is dirty,
 // any data-changing action or selection change asks first (Discard & continue / Keep editing).
-const panel = createPanel({ history: rawHistory, selection: rawSelection });
+const cropMode = createCropMode();
+const panel = createPanel({ history: rawHistory, selection: rawSelection, cropMode });
 const confirmDlg = createConfirm({
   title: 'Unapplied edits',
   body: 'The property panel has edits that were not applied. Discard them and continue?',
@@ -64,7 +66,7 @@ const playback = createPlayback({
 });
 const timeline = createTimeline({ history, selection, range, playback });
 const stage = createStageLayer({
-  canvas, history, getProject, getSelectedId: () => selection.id,
+  canvas, history, getProject, getSelectedId: () => selection.id, cropMode,
   measureText: clip => session.env.generated.measureText(clip),
 });
 rawHistory.subscribe(() => range.clamp(projectDuration(rawHistory.present)));   // present, not current: a cancelled drag preview must not shrink it
@@ -173,6 +175,10 @@ selection.subscribe(updateEdit);
 selection.subscribe(() => stage.update());
 selection.subscribe(updateRangeBar);
 range.subscribe(updateRangeBar);
+cropMode.subscribe(() => { updateCrop(); stage.update(); });
+// Crop mode lives only while the settings view is showing (nothing selected, project not empty).
+rawSelection.subscribe(() => { if (rawSelection.id !== null) cropMode.set(false); });
+rawHistory.subscribe(() => { if (!rawHistory.present.clips.length) cropMode.set(false); });
 
 // Show the cropped result by clipping the canvas, in percentages of its own box (independent of CSS
 // scaling, HiDPI and page zoom). Settings crop null = no clip.
@@ -180,7 +186,7 @@ let lastClip = '';
 function updateCrop() {
   const s = getProject().settings, c = s.crop;
   const pc = f => `${+(Math.max(0, f) * 100).toFixed(4)}%`;
-  const clip = (c && cropCheck.checked)
+  const clip = (c && cropCheck.checked && !cropMode.active)
     ? `inset(${pc(c.y / s.height)} ${pc((s.width - c.x - c.width) / s.width)} ${pc((s.height - c.y - c.height) / s.height)} ${pc(c.x / s.width)})`
     : '';
   if (clip !== lastClip) { lastClip = clip; canvas.style.clipPath = clip; }
@@ -332,6 +338,7 @@ async function doImport(file) {
     playback.seek(0);
     timeline.resetView();
     range.clear();
+    cropMode.set(false);
     const s = history.present.settings;
     setText(info, `${entry.name} · ${entry.type} · ${entry.dimensions.join('×')} · ${entry.frameCount} frames · `
       + `fps ${s.fps.join('/')} (${fpsSource}) · tickRate ${s.tickRate}`);
@@ -384,7 +391,7 @@ addEventListener('keydown', e => {
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }
   else if (!mod && key === 's') { e.preventDefault(); splitSelected(); }
   else if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteKey(); }
-  else if (key === 'escape') { if (!stage.cancelDrag() && !timeline.cancelDrag() && !range.clear()) selection.clear(); }
+  else if (key === 'escape') { if (!stage.cancelDrag() && !cropMode.set(false) && !timeline.cancelDrag() && !range.clear()) selection.clear(); }
   else if (key === 'arrowleft' || key === 'arrowright') {
     e.preventDefault();
     arrowStep(key === 'arrowleft' ? -1 : 1, e);
