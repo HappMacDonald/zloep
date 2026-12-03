@@ -72,3 +72,15 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .stage-guide.v { width: 1px; margin-left: -.5px; }
 .stage-guide.h { height: 1px; margin-top: -.5px; }
 .stage-guide.off { display: none; }
+/* resize handles (rect only; hidden on a ghost box) */
+.stage-h { position: absolute; width: 10px; height: 10px; box-sizing: border-box; background: #fff;
+  border: 1px solid #4af; transform: translate(-50%, -50%); }
+.stage-sel:not(.resizable) .stage-h, .stage-sel.ghost .stage-h { display: none; }
+.stage-h.nw { left: 0; top: 0; cursor: nwse-resize; }
+.stage-h.n { left: 50%; top: 0; cursor: ns-resize; }
+.stage-h.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.stage-h.e { left: 100%; top: 50%; cursor: ew-resize; }
+.stage-h.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.stage-h.s { left: 50%; top: 100%; cursor: ns-resize; }
+.stage-h.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.stage-h.w { left: 0; top: 50%; cursor: ew-resize; }

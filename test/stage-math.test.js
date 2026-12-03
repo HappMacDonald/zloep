@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { frameOf, visibleAt, overlayBounds, boxPercent, clientToProject,
-  overhangRange, bestSnap, moveBox } from '../gui/stage-math.js';
+  overhangRange, bestSnap, moveBox, resizeBox } from '../gui/stage-math.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok', name); };
@@ -111,6 +111,75 @@ t('moveBox: snaps to the crop frame, not the canvas', () => {
   const r = moveBox({ start: { x: 110, y: 200, width: 50, height: 50 }, dx: -8, dy: 0, frame: crop, thr: 6 });
   assert.equal(r.x, 100);
   assert.deepEqual(r.guides.x, [100]);
+});
+
+const CV = { width: 1000, height: 1000 };
+const S = { x: 100, y: 100, width: 200, height: 100 };
+const rs = o => resizeBox({ start: S, frame: F, canvas: CV, thr: 6, dx: 0, dy: 0, ...o });
+const box = r => [r.x, r.y, r.width, r.height];
+
+t('resizeBox: the opposite edge stays put', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: 50, free: true })), [100, 100, 250, 100]);
+  assert.deepEqual(box(rs({ handle: 'w', dx: -30, free: true })), [70, 100, 230, 100]);
+  assert.deepEqual(box(rs({ handle: 'nw', dx: 20, dy: 10, free: true })), [120, 110, 180, 90]);
+});
+t('resizeBox: no flip, minimum 1 px', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: -500, free: true })), [100, 100, 1, 100]);
+  assert.deepEqual(box(rs({ handle: 'w', dx: 500, free: true })), [299, 100, 1, 100]);
+});
+t('resizeBox: edges stop at -W and 2W', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: 5000, free: true })), [100, 100, 1900, 100]);
+  assert.deepEqual(box(rs({ handle: 'w', dx: -5000, free: true })), [-1000, 100, 1300, 100]);
+});
+t('resizeBox: an edge already beyond the limit is never pulled back', () => {
+  const start = { x: 100, y: 100, width: 2500, height: 100 };
+  const r = o => resizeBox({ start, handle: 'e', frame: F, canvas: CV, thr: 0, dy: 0, free: true, ...o });
+  assert.equal(r({ dx: 100 }).width, 2500);
+  assert.equal(r({ dx: -100 }).width, 2400);
+});
+t('resizeBox: the moving edge snaps to any of the 3 frame lines', () => {
+  const a = rs({ handle: 'e', dx: 697 });
+  assert.equal(a.width, 900);
+  assert.deepEqual(a.guides, { x: [1000], y: [] });
+  const b = rs({ handle: 'e', dx: 197 });
+  assert.equal(b.width, 400);
+  assert.deepEqual(b.guides.x, [500]);
+  const c = resizeBox({ start: { x: 400, y: 100, width: 200, height: 100 }, handle: 'w', dx: 98,
+    frame: F, canvas: CV, thr: 6 });
+  assert.deepEqual(box(c), [500, 100, 100, 100]);
+  assert.deepEqual(c.guides.x, [500]);
+});
+t('resizeBox: free (Alt) disables snapping', () => {
+  const r = rs({ handle: 'e', dx: 697, free: true });
+  assert.equal(r.width, 897);
+  assert.deepEqual(r.guides, { x: [], y: [] });
+});
+t('resizeBox: snaps to the crop frame lines', () => {
+  const crop = { x: 100, y: 100, width: 400, height: 300 };
+  const r = rs({ handle: 'e', dx: 198, frame: crop });
+  assert.equal(r.width, 400);
+  assert.deepEqual(r.guides.x, [500]);
+});
+t('resizeBox: Shift on a corner keeps the aspect, either axis may lead', () => {
+  assert.deepEqual(box(rs({ handle: 'se', dx: 100, dy: 0, shift: true, free: true })), [100, 100, 300, 150]);
+  assert.deepEqual(box(rs({ handle: 'se', dx: 0, dy: 100, shift: true, free: true })), [100, 100, 400, 200]);
+});
+t('resizeBox: aspect lock stays anchored to the opposite corner', () => {
+  assert.deepEqual(box(rs({ handle: 'nw', dx: -50, dy: 0, shift: true, free: true })), [50, 75, 250, 125]);
+});
+t('resizeBox: Shift does nothing on a side handle', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: 50, shift: true, free: true })), [100, 100, 250, 100]);
+});
+t('resizeBox: aspect lock respects the limits of the following axis', () => {
+  const start = { x: 100, y: 900, width: 200, height: 100 };
+  const r = resizeBox({ start, handle: 'se', dx: 0, dy: 5000, frame: F, canvas: CV, thr: 6, shift: true, free: true });
+  assert.deepEqual(box(r), [100, 900, 1900, 950]);
+});
+t('resizeBox: aspect lock never shrinks either side below 1 px', () => {
+  assert.deepEqual(box(rs({ handle: 'se', dx: -5000, dy: 0, shift: true, free: true })), [100, 100, 2, 1]);
+});
+t('resizeBox: integer edges', () => {
+  assert.deepEqual(box(rs({ handle: 'e', dx: 3.4, free: true })), [100, 100, 203, 100]);
 });
 
 console.log(`${n} passed`);

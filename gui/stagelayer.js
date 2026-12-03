@@ -1,19 +1,23 @@
-// Overlay layer over the preview canvas: the selected overlay's box, with translate-by-drag, arrow nudge and
-// snap guides. Positioned by JS to match the canvas's box (the canvas is flex-centred and CSS-scaled);
-// everything inside it is percent of the project size. Never clipped (overhang is allowed).
+// Overlay layer over the preview canvas: the selected overlay's box, with translate-by-drag, rect resize
+// handles, arrow nudge and snap guides. Positioned by JS to match the canvas's box (the canvas is flex-centred
+// and CSS-scaled); everything inside it is percent of the project size. Never clipped (overhang is allowed).
 // The box is dashed ("ghost", not interactive, not focusable) while the clip is not visible at the playhead.
 // `history` is the GATED history: a press while the JSON panel is dirty asks the guard and starts nothing.
 import { h, setClass, setStyle } from './dom.js';
-import { overlayBounds, boxPercent, visibleAt, frameOf, clientToProject, moveBox } from './stage-math.js';
+import {
+  overlayBounds, boxPercent, visibleAt, frameOf, clientToProject, moveBox, resizeBox,
+} from './stage-math.js';
 
 const SNAP_PX = 6;      // snap reach, screen px
 const DRAG_PX = 3;      // movement before a press becomes a drag
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
 export function createStageLayer({ canvas, history, getProject, getSelectedId, measureText }) {
   const guideV = [0, 1, 2].map(() => h('div', { class: 'stage-guide v off' }));
   const guideH = [0, 1, 2].map(() => h('div', { class: 'stage-guide h off' }));
-  const sel = h('div', { class: 'stage-sel off', tabIndex: -1 });
+  const handleEls = HANDLES.map(k => h('div', { class: `stage-h ${k}`, dataset: { handle: k } }));
+  const sel = h('div', { class: 'stage-sel off', tabIndex: -1 }, ...handleEls);
   const el = h('div', { class: 'stage-layer' }, ...guideV, ...guideH, sel);
   let tick = 0;
   let cur = null;          // the selected overlay clip currently outlined, or null
@@ -61,6 +65,7 @@ export function createStageLayer({ canvas, history, getProject, getSelectedId, m
     setStyle(sel, 'top', `${pc.top}%`);
     setStyle(sel, 'width', `${pc.width}%`);
     setStyle(sel, 'height', `${pc.height}%`);
+    setClass(sel, 'resizable', cur.kind === 'rect');
     applyGhost(!visibleAt(cur, tick));
   }
 
@@ -91,11 +96,14 @@ export function createStageLayer({ canvas, history, getProject, getSelectedId, m
   }
   const hideGuides = () => showGuides({ x: [], y: [] }, { x: 0, y: 0, width: 0, height: 0 }, 1, 1);
 
-  // ---- drag ----
+  // ---- drag (move, or resize when a handle was pressed) ----
   // press = { pid, cx, cy (client at press), p0 (project px at press), start (box at press), rect, W, H,
-  //           frame, thr (snap reach in project px), id, kind, session (null until the 3 px threshold) }
+  //           frame, thr (snap reach in project px), id, kind, handle (null = move),
+  //           session (null until the 3 px threshold) }
   function onDown(e) {
     if (e.button !== 0 || press || !cur) return;
+    const handle = e.target.dataset?.handle ?? null;
+    if (handle && cur.kind !== 'rect') return;
     const p = getProject();
     const start = overlayBounds(p, cur, measureText);
     const rect = canvas.getBoundingClientRect();
@@ -104,7 +112,7 @@ export function createStageLayer({ canvas, history, getProject, getSelectedId, m
     if (!start || !p0) return;
     press = {
       pid: e.pointerId, cx: e.clientX, cy: e.clientY, p0, start, rect, W, H,
-      frame: frameOf(p.settings), thr: SNAP_PX * W / rect.width, id: cur.id, kind: cur.kind, session: null,
+      frame: frameOf(p.settings), thr: SNAP_PX * W / rect.width, id: cur.id, kind: cur.kind, handle, session: null,
     };
     sel.setPointerCapture(e.pointerId);        // the press also focuses the box (native), no preventDefault
   }
@@ -113,19 +121,29 @@ export function createStageLayer({ canvas, history, getProject, getSelectedId, m
     if (!press || e.pointerId !== press.pid) return;
     if (!press.session) {
       if (Math.hypot(e.clientX - press.cx, e.clientY - press.cy) < DRAG_PX) return;
-      const s = history.beginDrag(`Move ${press.kind}`);
+      const s = history.beginDrag(press.handle ? `Resize ${press.kind}` : `Move ${press.kind}`);
       if (!history.dragging) { finish(false); return; }       // blocked by the guard: nothing started
       press.session = s;
     }
     const q = clientToProject(e.clientX, e.clientY, press.rect, press.W, press.H);
     if (!q) return;
-    const r = moveBox({
-      start: press.start, dx: q.x - press.p0.x, dy: q.y - press.p0.y,
-      frame: press.frame, thr: press.thr, shift: e.shiftKey, free: e.altKey,
-    });
-    try { press.session.update({ type: 'patchClip', id: press.id, patch: { x: r.x, y: r.y } }); }
+    const dx = q.x - press.p0.x, dy = q.y - press.p0.y;
+    let patch, guides;
+    if (press.handle) {
+      const r = resizeBox({
+        start: press.start, handle: press.handle, dx, dy, frame: press.frame,
+        canvas: { width: press.W, height: press.H }, thr: press.thr, shift: e.shiftKey, free: e.altKey,
+      });
+      patch = { x: r.x, y: r.y, width: r.width, height: r.height }; guides = r.guides;
+    } else {
+      const r = moveBox({
+        start: press.start, dx, dy, frame: press.frame, thr: press.thr, shift: e.shiftKey, free: e.altKey,
+      });
+      patch = { x: r.x, y: r.y }; guides = r.guides;
+    }
+    try { press.session.update({ type: 'patchClip', id: press.id, patch }); }
     catch (err) { /* invalid intermediate state: keep the last good preview */ }
-    showGuides(r.guides, press.frame, press.W, press.H);
+    showGuides(guides, press.frame, press.W, press.H);
   }
 
   // End the gesture. Returns true if a drag session was committed or cancelled.
