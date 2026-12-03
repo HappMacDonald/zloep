@@ -29,7 +29,7 @@ t('alpha clamps to 0..1 and keeps fractions', () => {
 });
 t('field table: rect has size, text and image do not; the sequence has none', () => {
   assert.deepEqual(FIELDS.rect.map(f => f.key), ['x', 'y', 'width', 'height', 'fill', 'alpha']);
-  assert.deepEqual(FIELDS.text.map(f => f.key), ['x', 'y', 'alpha']);
+  assert.deepEqual(FIELDS.text.map(f => f.key), [ 'x', 'y', 'fill', 'alpha' ]);
   assert.deepEqual(FIELDS.image.map(f => f.key), ['x', 'y', 'alpha']);
   assert.equal(FIELDS.sequence, undefined);
 });

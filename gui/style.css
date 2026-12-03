@@ -101,4 +101,4 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .stage-sel.cropping:focus { outline-color: #fe8; }
 .panel .field input.hex { width: 7em; font: 12px Consolas, monospace; }
 .panel .field input.swatch { width: 2.4em; height: 1.7em; padding: 0; }
-.panel .field input.swatch.unknown { opacity: 0.4; }
+.panel .field input.swatch.unknown { opacity: 0.4; outline: 1px dashed #c33; }

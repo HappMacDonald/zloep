@@ -3,9 +3,20 @@
 // apply(id, patch, key) -> performs the edit (the panel routes it through the gated history).
 import { h, setClass } from './dom.js';
 import { FIELDS, parseField } from './fields.js';
-import { splitColour, withRgb } from './colour.js';
+import { splitColour, withRgb, fromCanvasColour } from './colour.js';
 
 const fmt = v => (v === undefined || v === null ? '' : String(v));
+
+// Any CSS colour -> '#rrggbb[aa]' through the canvas parser, or null if the canvas rejects it (it silently
+// keeps the previous value then, so two different sentinels would give two different answers).
+let probe = null;
+function resolveCss(value) {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  probe ??= document.createElement('canvas').getContext('2d');
+  probe.fillStyle = '#000000'; probe.fillStyle = value; const a = probe.fillStyle;
+  probe.fillStyle = '#ffffff'; probe.fillStyle = value; const b = probe.fillStyle;
+  return a === b ? fromCanvasColour(a) : null;
+}
 
 export function createControls({ getClip, apply }) {
   const el = h('div', { class: 'controls' });
@@ -49,20 +60,25 @@ export function createControls({ getClip, apply }) {
 
   // Hex text + native swatch on one value. The swatch only knows '#rrggbb', so it edits the rgb part and
   // keeps any alpha already in the stored value. A non-hex stored value (red, rgba(...)) shows raw in the
-  // text field with a greyed swatch; the first edit through either control replaces it.
+  // text field; the swatch shows what the canvas parser makes of it, and the first edit through either
+  // control replaces it with hex. A value even the canvas rejects gets a greyed, dashed swatch.
   function makeColourRow(spec) {
     const text = h('input', { type: 'text', class: 'hex', size: 9, spellcheck: false, title: '#rgb or #rrggbb' });
     const sw = h('input', { type: 'color', class: 'swatch' });
     const row = h('span', { class: 'field' }, spec.label, text, sw);
 
+    const asHex = v => splitColour(v) ? v : resolveCss(v);       // the hex form of the stored value, or null
+
     const show = clip => {
       const v = clip ? clip[spec.key] : undefined;
-      const parts = splitColour(v);
+      const hex = asHex(v);
+      const parts = splitColour(hex);
       if (document.activeElement !== text) text.value = fmt(v);
       const want = parts ? parts.rgb : '#000000';
       if (sw.value !== want) sw.value = want;
       setClass(sw, 'unknown', !parts);
-      sw.title = parts ? 'Pick a colour' : 'Not a hex colour; picking replaces it';
+      sw.title = !parts ? 'Not a colour; picking replaces it'
+        : hex === v ? 'Pick a colour' : `Shown as ${hex}; picking replaces the text`;
     };
     const commit = value => {
       const clip = getClip();
@@ -86,7 +102,7 @@ export function createControls({ getClip, apply }) {
     });
     sw.addEventListener('input', () => {                         // fires continuously while the popup is dragged
       const clip = getClip();
-      if (clip) commit(withRgb(clip[spec.key], sw.value));
+      if (clip) commit(withRgb(asHex(clip[spec.key]) ?? clip[spec.key], sw.value));
     });
     return { row, show };
   }

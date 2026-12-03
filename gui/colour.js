@@ -30,3 +30,14 @@ export function joinColour(rgb, a) {
 // Change one component, keep the other. A non-hex base counts as opaque black for the missing part.
 export const withRgb = (value, rgb) => joinColour(rgb, (splitColour(value) ?? { a: 1 }).a);
 export const withAlpha = (value, a) => joinColour((splitColour(value) ?? { rgb: '#000000' }).rgb, a);
+
+// What a canvas 2D context reports after fillStyle = <any CSS colour>: '#rrggbb' when opaque, otherwise
+// 'rgba(r, g, b, a)'. Returns our normalised hex form, or null for anything else (e.g. color(display-p3 ...)).
+export function fromCanvasColour(s) {
+  const r = parseColour(s);
+  if (r.ok) return r.value;
+  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(String(s).trim());
+  if (!m) return null;
+  const hex = n => Number(n).toString(16).padStart(2, '0');
+  return joinColour('#' + hex(m[1]) + hex(m[2]) + hex(m[3]), m[4] === undefined ? 1 : Number(m[4]));
+}
