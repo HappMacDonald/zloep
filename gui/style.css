@@ -84,3 +84,12 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .stage-h.s { left: 50%; top: 100%; cursor: ns-resize; }
 .stage-h.sw { left: 0; top: 100%; cursor: nesw-resize; }
 .stage-h.w { left: 0; top: 50%; cursor: ew-resize; }
+/* panel tabs and controls */
+.panel .hidden { display: none; }
+.panel .tabs { display: inline-flex; gap: 2px; }
+.panel .tab.active { font-weight: bold; text-decoration: underline; }
+.panel .controls { padding: 6px 0; }
+.panel .form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.panel .field { display: inline-flex; gap: 6px; align-items: center; }
+.panel .field input.num { width: 6em; }
+.panel .field input[type=range] { width: 10em; }

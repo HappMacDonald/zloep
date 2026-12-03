@@ -1,11 +1,15 @@
-// Property panel: a raw-JSON editor for the selected clip, or, with nothing selected, for the project
-// settings. The textarea holds the draft; the panel is "dirty" when the DECODED draft differs from what it
-// was loaded from (whitespace, key order and number spelling don't count; unparseable text is dirty).
-// `history` must be the RAW (ungated) history: Apply must not trigger the guard that this panel's dirty
-// state drives. The sequence is shown read-only (frame table summarised). Hidden for an empty project.
+// Property panel. Subject: the selected clip, else the project settings, else hidden.
+// Two tabs for overlays (rect/text/image): Controls (form fields, apply-on-change) and JSON (the raw-JSON
+// editor: the textarea holds a draft; the panel is "dirty" when the DECODED draft differs from what it was
+// loaded from). The sequence and the settings are JSON-only (read-only for the sequence).
+// `history`/`selection` are the RAW ones: JSON Apply must not trigger the guard that its own dirty state
+// drives. attach({guard, history}) supplies the guard and the GATED history afterwards (they are created
+// after the panel): tab switches away from a dirty draft ask first, and control edits go through the gate.
 import { h, setText, setClass } from './dom.js';
 import { deepEqual } from '../engine/canon.js';
 import { settingsView, settingsCommand } from './settings-edit.js';
+import { FIELDS } from './fields.js';
+import { createControls } from './controls.js';
 
 const pretty = v => JSON.stringify(v, null, 2);
 const valueOf = s => (s.kind === 'settings' ? settingsView(s.obj) : s.obj);   // what the user edits
@@ -14,9 +18,14 @@ const titleOf = s => (s.kind === 'settings' ? 'project settings'
   : `${s.kind} ${s.key}${s.kind === 'sequence' ? ' (read-only)' : ''}`);
 
 export function createPanel({ history, selection }) {
+  let gated = history;                  // replaced by attach()
+  let guardRun = fn => fn();            // replaced by attach()
+  let tab = 'controls';                 // the user's choice; the effective tab is 'json' without controls
+
   const title = h('span', { class: 'title' });
   const flag = h('span', { class: 'flag' });
   const err = h('div', { class: 'err' });
+  const cerr = h('div', { class: 'err' });
   const ta = h('textarea', {
     class: 'json', rows: 14, spellcheck: false, wrap: 'off',
     onInput: () => { setText(err, ''); sync(); },
@@ -24,8 +33,26 @@ export function createPanel({ history, selection }) {
   });
   const applyBtn = h('button', { disabled: true, title: 'Ctrl+Enter', onClick: () => apply() }, 'Apply');
   const revertBtn = h('button', { disabled: true, onClick: () => discard() }, 'Revert');
+  const tabControls = h('button', { class: 'tab', onClick: () => showTab('controls') }, 'Controls');
+  const tabJson = h('button', { class: 'tab', onClick: () => showTab('json') }, 'JSON');
+  const tabs = h('span', { class: 'tabs' }, tabControls, tabJson);
+
+  const controls = createControls({
+    getClip: () => {
+      const id = selection.id;
+      return id === null ? null : (history.current.clips.find(c => c.id === id) ?? null);   // preview-aware
+    },
+    apply: (id, patch, key) => {
+      try {
+        gated.do({ type: 'patchClip', id, patch }, { label: `Edit ${key}`, coalesceKey: `edit:${id}:${key}` });
+        setText(cerr, '');
+      } catch (e) { setText(cerr, String(e.message ?? e)); }
+    },
+  });
+  const ctrlView = h('div', { class: 'ctrlview' }, controls.el, cerr);
+  const jsonView = h('div', { class: 'jsonview' }, ta, err);
   const el = h('div', { class: 'panel hidden' },
-    h('div', { class: 'head' }, title, flag, applyBtn, revertBtn), ta, err);
+    h('div', { class: 'head' }, title, tabs, flag, applyBtn, revertBtn), ctrlView, jsonView);
 
   let baseline = null;        // {key, kind, obj}: what the draft was loaded from
   let forceLoad = false;      // set while our own Apply runs: reload the text from the new truth
@@ -48,19 +75,37 @@ export function createPanel({ history, selection }) {
   }
   const isDirty = () => dirtyAgainst(baseline);
 
+  function layout() {         // which tab is showing
+    const has = !!(baseline && FIELDS[baseline.kind]);
+    const et = has ? tab : 'json';
+    setClass(tabs, 'hidden', !has);
+    setClass(tabControls, 'active', et === 'controls');
+    setClass(tabJson, 'active', et === 'json');
+    setClass(ctrlView, 'hidden', et !== 'controls');
+    setClass(jsonView, 'hidden', et !== 'json');
+    setClass(applyBtn, 'hidden', et !== 'json');
+    setClass(revertBtn, 'hidden', et !== 'json');
+  }
+  function showTab(name) {
+    if (name === tab) return;
+    guardRun(() => { tab = name; layout(); controls.update(); });   // leaving a dirty JSON draft asks first
+  }
+
   function sync() {   // patch labels and buttons from the draft state
     const dirty = isDirty();
     setClass(el, 'hidden', !baseline);
     setClass(el, 'dirty', dirty);
     setText(title, baseline ? titleOf(baseline) : '');
-    setText(flag, dirty ? '● unapplied edits' : '');
+    setText(flag, dirty ? '\u25cf unapplied edits' : '');
     applyBtn.disabled = revertBtn.disabled = !dirty;
+    layout();
   }
   function load(s) {
     baseline = s;
     ta.value = s ? textOf(s) : '';
     ta.readOnly = !s || s.kind === 'sequence';
     setText(err, '');
+    setText(cerr, '');
     sync();
   }
   const discard = () => load(subject());
@@ -100,6 +145,13 @@ export function createPanel({ history, selection }) {
 
   history.subscribe(refresh);
   selection.subscribe(refresh);
+  history.subscribe(() => controls.update());
+  selection.subscribe(() => controls.update());
   refresh();
-  return { el, isDirty, discard };
+  controls.update();
+
+  return {
+    el, isDirty, discard,
+    attach({ guard, history: gatedHistory }) { gated = gatedHistory; guardRun = fn => guard.run(fn); },
+  };
 }

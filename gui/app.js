@@ -47,6 +47,7 @@ const selection = gate(rawSelection, guard, {
   select: { needs: id => id !== rawSelection.id, blocked: () => undefined },
   clear: { needs: () => rawSelection.id !== null, blocked: () => undefined },
 });
+panel.attach({ guard, history });
 const getProject = () => history.current;   // preview/drag aware
 
 // ---- controllers ----
