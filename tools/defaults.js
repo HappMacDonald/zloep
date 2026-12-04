@@ -17,4 +17,7 @@ export const DEFAULTS = {
     width: 200,
     height: 100,
   },
+  // What ticking the Outline / Shadow checkbox in the Controls tab writes (copy before use).
+  outlineOn: { color: '#000000', width: 4 },
+  shadowOn: { color: '#000000', blur: 4, dx: 2, dy: 2 },
 };

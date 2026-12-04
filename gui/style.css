@@ -6,7 +6,7 @@ body.dragging { outline: 3px dashed #6d6; outline-offset: -6px; }
 button { font: inherit; padding: 4px 14px; }
 .stage { position: relative; display: flex; justify-content: center; align-items: center; padding: 8px 12px; min-height: 120px; }
 canvas { background: repeating-conic-gradient(#555 0 25%, #444 0 50%) 0 0 / 16px 16px;
-  max-width: 100%; max-height: calc(100vh - 230px); }
+  max-width: 100%; max-height: calc(100vh - 230px); margin: 20px 0px; }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #999; pointer-events: none; }
 .hidden { display: none !important; }
@@ -59,9 +59,11 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin
 .tl-body { cursor: crosshair; user-select: none; }
 .tl-ruler { cursor: ew-resize; }
 .tl-bar.sequence { cursor: crosshair; }
-/* stage overlay (stagelayer.js): sits exactly over the canvas, never clipped; only the live selection box
-   takes the mouse */
-.stage-layer { position: absolute; z-index: 5; pointer-events: none; }
+/* stage overlay (stagelayer.js): sits exactly over the canvas; everything in it (box, handles, guides) is
+   clipped to the canvas plus --stage-margin on every side, which also clips mouse hits, so a huge box can't
+   cover the controls. Only the live selection box takes the mouse. */
+:root { --stage-margin: 30px; }
+.stage-layer { position: absolute; z-index: 5; pointer-events: none; clip-path: inset(calc(var(--stage-margin) * -1)); }
 .stage-sel { position: absolute; box-sizing: border-box; outline: 1px solid #4af;
   box-shadow: 0 0 0 2px rgba(0, 0, 0, .55); touch-action: none; user-select: none; }
 .stage-sel:not(.ghost) { pointer-events: auto; cursor: move; }

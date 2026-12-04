@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { FIELDS, parseField } from '../gui/fields.js';
+import { FIELDS, GROUPS, parseField, readField, patchFor } from '../gui/fields.js';
+import { DEFAULTS } from '../tools/defaults.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok', name); };
@@ -66,6 +67,39 @@ t('font size is an int >= 1 with a soft slider range', () => {
   assert.equal(parseField(spec, ' 0 ').value, 1);
   assert.equal(parseField(spec, '48.6').value, 49);
   assert.deepEqual(spec.slider, { min: 8, max: 200, step: 1 });
+});
+const outline = () => GROUPS.text.find(g => g.key === 'outline');
+const shadow = () => GROUPS.text.find(g => g.key === 'shadow');
+const shadowSpec = key => shadow().fields.find(s => s.key === key);
+
+t('caption groups: outline and shadow', () => {
+  assert.deepEqual(GROUPS.text.map(g => g.key), ['outline', 'shadow']);
+  assert.deepEqual(outline().fields.map(s => s.key), ['outline.color', 'outline.width']);
+  assert.deepEqual(shadow().fields.map(s => s.key), ['shadow.color', 'shadow.blur', 'shadow.dx', 'shadow.dy']);
+  assert.deepEqual(shadow().pad, { x: 'shadow.dx', y: 'shadow.dy' });
+  assert.deepEqual(outline().on, DEFAULTS.outlineOn);
+  assert.deepEqual(shadow().on, DEFAULTS.shadowOn);
+  assert.ok([...outline().fields, ...shadow().fields].filter(s => s.type === 'color').every(s => s.alpha === true));
+  assert.equal(GROUPS.rect, undefined);
+});
+t('readField reads flat and nested paths', () => {
+  const clip = { x: 5, shadow: { color: '#000000', blur: 4, dx: 2, dy: -3 }, outline: null };
+  assert.equal(readField(clip, FIELDS.rect[0]), 5);
+  assert.equal(readField(clip, shadowSpec('shadow.dx')), 2);
+  assert.equal(readField({ ...clip, shadow: null }, shadowSpec('shadow.dx')), undefined);
+  assert.equal(readField(clip, outline().fields[1]), undefined);
+});
+t('patchFor: flat patch, or the whole group object, without touching the clip', () => {
+  const clip = { x: 5, shadow: { color: '#000000', blur: 4, dx: 2, dy: 2 } };
+  assert.deepEqual(patchFor(clip, FIELDS.rect[0], 9), { x: 9 });
+  assert.deepEqual(patchFor(clip, shadowSpec('shadow.dx'), 7), { shadow: { color: '#000000', blur: 4, dx: 7, dy: 2 } });
+  assert.equal(clip.shadow.dx, 2);
+});
+t('group fields parse: offsets are signed ints, blur and width are bounded below', () => {
+  assert.equal(parseField(shadowSpec('shadow.dx'), '-3.6').value, -4);
+  assert.equal(parseField(shadowSpec('shadow.blur'), '-5').value, 0);
+  assert.equal(parseField(outline().fields[1], '0').value, 1);
+  assert.deepEqual(shadowSpec('shadow.blur').slider, { min: 0, max: 50, step: 1 });
 });
 
 console.log(`${n} passed`);
