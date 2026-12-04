@@ -11,6 +11,7 @@ import { DEFAULTS } from '../tools/defaults.js';
 const int = (key, min = null, extra = {}) => ({ key, label: key, type: 'int', min, max: null, slider: null, ...extra });
 const alpha = () => ({ key: 'alpha', label: 'alpha', type: 'alpha', min: 0, max: 1, slider: { min: 0, max: 1, step: 0.01 } });
 const colour = (key, extra = {}) => ({ key, label: key, type: 'color', min: null, max: null, ...extra });
+const float = (key, min, places, extra = {}) => ({ key, label: key, type: 'float', min, max: null, places, step: 10 ** -places, slider: null, ...extra });
 const nested = (spec, group, key) => ({ ...spec, key: `${group}.${key}`, path: [group, key] });
 
 const WEIGHTS = ['normal', 'bold', '100', '200', '300', '400', '500', '600', '700', '800', '900'];
@@ -33,7 +34,7 @@ export const GROUPS = {
       key: 'outline', label: 'Outline', on: DEFAULTS.outlineOn,
       fields: [
         nested(colour('color', { label: 'Outline color', alpha: true }), 'outline', 'color'),
-        nested(int('width', 1, { label: 'Outline width', slider: { min: 1, max: 30, step: 1 } }), 'outline', 'width'),
+        nested(float('width', 0.1, 1, { label: 'Outline width', slider: { min: 0.1, max: 30, step: 0.1 } }), 'outline', 'width'),
       ],
     },
     {
@@ -82,7 +83,10 @@ export function parseField(spec, value) {
   if (s === '') return { ok: false };
   const n = Number(s);
   if (!Number.isFinite(n)) return { ok: false };
-  let v = spec.type === 'int' ? Math.round(n) + 0 : n;      // + 0 turns -0 into 0
+  let v;
+  if (spec.type === 'int') v = Math.round(n) + 0;                         // + 0 turns -0 into 0
+  else if (spec.type === 'float') { const k = 10 ** spec.places; v = Math.round(n * k) / k + 0; }
+  else v = n;
   if (spec.min !== null) v = Math.max(spec.min, v);
   if (spec.max !== null) v = Math.min(spec.max, v);
   return { ok: true, value: v };

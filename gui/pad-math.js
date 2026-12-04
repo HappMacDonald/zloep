@@ -2,7 +2,7 @@
 // +-range project px. Positions are CSS px from the pad's top-left (px,py) or percentages (valueToPad).
 
 // The pad's extent follows the font size (about one line height), with a floor for tiny fonts.
-export const padRange = fontSize => (Number.isFinite(fontSize) ? Math.max(20, Math.round(fontSize * 1.2)) : 20);
+export const padRange = fontSize => (Number.isFinite(fontSize) ? Math.max(20, Math.round(fontSize * 0.6)) : 20);
 
 // Pointer -> integer offsets. Within `thr` px of an axis' centre line the value snaps to 0 (Alt = `free`
 // disables that); beyond the pad edge it clamps. Shift locks the axis that moved less since the gesture

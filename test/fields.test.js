@@ -95,10 +95,15 @@ t('patchFor: flat patch, or the whole group object, without touching the clip', 
   assert.deepEqual(patchFor(clip, shadowSpec('shadow.dx'), 7), { shadow: { color: '#000000', blur: 4, dx: 7, dy: 2 } });
   assert.equal(clip.shadow.dx, 2);
 });
-t('group fields parse: offsets are signed ints, blur and width are bounded below', () => {
+t('group fields parse: offsets are signed ints, blur is >= 0, outline width is a 0.1 float > 0', () => {
   assert.equal(parseField(shadowSpec('shadow.dx'), '-3.6').value, -4);
   assert.equal(parseField(shadowSpec('shadow.blur'), '-5').value, 0);
-  assert.equal(parseField(outline().fields[1], '0').value, 1);
+  const w = outline().fields[1];
+  assert.equal(parseField(w, '2.34').value, 2.3);
+  assert.equal(parseField(w, '7').value, 7);
+  assert.equal(parseField(w, '0').value, 0.1);
+  assert.equal(parseField(w, '0.04').value, 0.1);
+  assert.equal(w.step, 0.1);
   assert.deepEqual(shadowSpec('shadow.blur').slider, { min: 0, max: 50, step: 1 });
 });
 
