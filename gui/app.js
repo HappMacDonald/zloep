@@ -11,6 +11,7 @@ import { createStageLayer } from './stagelayer.js';
 import { createConfirm } from './dialog.js';
 import { createGuard, gate } from './guard.js';
 import { msForTick, stepTick, stepBoundary, sequenceBoundaries } from './clock.js';
+import { hasNativeUndo } from './typing.js';
 import { createCropMode } from './cropmode.js';
 import { projectDuration, clipDuration, clipEnd } from '../engine/project.js';
 import { frameTicks } from '../engine/time.js';
@@ -385,7 +386,9 @@ addEventListener('keydown', e => {
   const tag = e.target.tagName;
   const typing = (tag === 'INPUT' && e.target.type !== 'range') || (tag === 'TEXTAREA' && !e.target.readOnly) || tag === 'SELECT'
     || e.target.isContentEditable;
-  if (typing) return;                        // native text editing keeps its own undo
+  // Native text editing keeps its own undo; controls without one (checkbox, swatch, select) pass the app's.
+  const appUndo = mod && (key === 'z' || key === 'y') && !hasNativeUndo(e.target);
+  if (typing && !appUndo) return;
   if (mod && key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && key === 'y') { e.preventDefault(); redo(); }
   else if (key === ' ' && tag !== 'BUTTON') { e.preventDefault(); playback.toggle(); }

@@ -6,10 +6,11 @@ function t(name, fn) { fn(); n++; console.log('ok', name); }
 
 const P = { size: 100, range: 40 };
 
-t('padRange follows the font size, with a floor', () => {
-  assert.equal(padRange(32), 19);      // 0.6 * 32 = 19.2 -> 19
+t('padRange follows the font size, with a floor of 20', () => {
   assert.equal(padRange(100), 60);
-  assert.equal(padRange(10), 20);      // 6 would be below the floor of 20
+  assert.equal(padRange(55), 33);
+  assert.equal(padRange(32), 20);      // 0.6 * 32 = 19.2, below the floor
+  assert.equal(padRange(10), 20);
   assert.equal(padRange(NaN), 20);
   assert.equal(padRange(undefined), 20);
 });
