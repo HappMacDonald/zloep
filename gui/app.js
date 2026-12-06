@@ -88,8 +88,14 @@ const rectBtn = h('button', { title: 'Add rect (Ctrl+Shift+R)', onClick: () => a
 const imgBtn = h('button', { title: 'Add image', onClick: () => guard.run(() => imgInput.click()) }, 'Add image\u2026');
 const undoBtn = h('button', { onClick: () => undo() }, 'Undo');
 const redoBtn = h('button', { onClick: () => redo() }, 'Redo');
-const exportBtn = h('button', { title: 'Export, always asks where (Ctrl+Shift+E)', disabled: true, onClick: () => exportJob.start() }, 'Export\u2026');
+const exportBtn = h('button', {
+  title: exportJob.canPick ? 'Export, always asks where (Ctrl+Shift+E)'
+    : 'Render the animation; then use Save export to download it (Ctrl+Shift+E)',
+  disabled: true, onClick: () => exportJob.start(),
+}, exportJob.canPick ? 'Export\u2026' : 'Prepare export');
+const saveBtn = h('button', { class: 'hidden', onClick: () => exportJob.save() }, 'Save export');
 const exportAgainBtn = h('button', { disabled: true, onClick: () => exportJob.start({ again: true }) }, 'Export again');
+setClass(exportAgainBtn, 'hidden', !exportJob.canPick);
 const cancelBtn = h('button', { class: 'hidden', onClick: () => exportJob.cancel() }, 'Cancel export');
 const splitBtn = h('button', { onClick: () => splitSelected() }, 'Split');
 const delBtn = h('button', { title: 'Delete the selected overlay', onClick: () => deleteSelected() }, 'Delete');
@@ -113,7 +119,7 @@ const info = h('div', { class: 'info' });
 const cropCheck = h('input', { type: 'checkbox', checked: true, onChange: () => { updateCrop(); cropCheck.blur(); } });
 
 document.getElementById('app').append(
-  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, exportAgainBtn, cancelBtn, envText),
+  h('div', { class: 'bar' }, fileInput, imgInput, importBtn, capBtn, rectBtn, imgBtn, undoBtn, redoBtn, exportBtn, saveBtn, exportAgainBtn, cancelBtn, envText),
   h('div', { class: 'stage' }, canvas, stage.el, empty),
   h('div', { class: 'bar' }, playBtn, scrub, posLabel, h('label', {}, cropCheck, ' Preview crop')),
   timeline.el,
@@ -147,6 +153,9 @@ function updateDoc() {
   exportAgainBtn.disabled = exportBtn.disabled || exportJob.target === null;
   exportAgainBtn.title = exportJob.target ? `Overwrite ${exportJob.target} (Ctrl+E)` : '';
   setClass(cancelBtn, 'hidden', !running);
+  const ready = exportJob.prepared;
+  setClass(saveBtn, 'hidden', !ready);
+  saveBtn.title = ready ? `Download ${ready.name} (${(ready.size / 1048576).toFixed(1)} MB) (Ctrl+E)` : '';
   undoBtn.disabled = !history.canUndo; undoBtn.title = history.undoLabel ?? '';
   redoBtn.disabled = !history.canRedo; redoBtn.title = history.redoLabel ?? '';
   setClass(empty, 'hidden', hasSeq);
@@ -371,7 +380,11 @@ function arrowStep(dir, e) {
 function chord(e, key) {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
   if (key === 'o' && !e.shiftKey) return importBtn;
-  if (key === 'e') return e.shiftKey ? exportBtn : (exportAgainBtn.disabled ? exportBtn : exportAgainBtn);
+  if (key === 'e') {
+    if (e.shiftKey) return exportBtn;
+    if (exportJob.prepared) return saveBtn;
+    return exportAgainBtn.disabled ? exportBtn : exportAgainBtn;
+  }
   if (key === 'c' && e.shiftKey) return capBtn;
   if (key === 'r' && e.shiftKey) return rectBtn;
   // if (key === 'i' && e.shiftKey) return imgBtn;
@@ -379,6 +392,7 @@ function chord(e, key) {
 }
 
 addEventListener('keydown', e => {
+  if (!e.key) return;                                   // synthetic keydown (datalist/autofill picks) has no key
   if (document.querySelector('dialog[open]')) return;   // the dialog owns the keyboard
   const key = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   const btn = chord(e, key);

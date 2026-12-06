@@ -10,6 +10,7 @@
 //    held result, so a prepared file always matches the project it was made from.
 import { exportWebP } from '../lib/exporter.js';
 import { projectDuration } from '../engine/project.js';
+import { canvasProbe } from '../lib/env.js';
 
 // <source stem>_edit.webp: never suggests the source's own name (avoids overwriting an original).
 function suggestedName(project) {
@@ -71,16 +72,25 @@ export function createExportJob({ getProject, env, say, onProgress = () => {}, o
       }
       onStart();
       say('exporting\u2026');
+      let pixelNote = '';
       const out = await exportWebP(project, env, {
         signal: mine.signal,
         minDelayMs: project.settings.output.minDelayMs,
         onProgress: p => onProgress(progressText(p)),
+        // Policy lives here: a perturbed canvas readback is reported, not fatal.
+        probe: () => {
+          const pr = canvasProbe();
+          if (!pr.ok) {
+            pixelNote = ` \u00b7 note: this browser alters canvas pixels slightly; colours may differ by up to ${pr.maxDelta} level${pr.maxDelta === 1 ? '' : 's'}`;
+          }
+          return { ...pr, ok: true };
+        },
       });
       onProgress('');
       if (!direct) {
         prepared = { project, name: suggestedName(project), blob: new Blob([out.bytes], { type: 'image/webp' }), stats: out.stats };
         say(`ready: ${prepared.name} \u00b7 ${out.stats.emitted} frames \u00b7 ${mb(out.stats.bytes)} MB \u00b7 `
-          + 'this browser has no Save-as dialog, so Save export downloads it (probably to your Downloads folder)');
+          + 'this browser has no Save-as dialog, so Save export downloads it (probably to your Downloads folder)' + pixelNote);
         return;
       }
       say(`writing ${mb(out.bytes.length)} MB\u2026`);
@@ -88,7 +98,7 @@ export function createExportJob({ getProject, env, say, onProgress = () => {}, o
       try { await w.write(out.bytes); await w.close(); }
       catch (e) { await w.abort().catch(() => {}); throw e; }
       const st = out.stats;
-      say(`exported ${handle.name} \u00b7 ${st.emitted} frames \u00b7 ${mb(st.bytes)} MB \u00b7 ${(st.ms / 1000).toFixed(1)} s`);
+      say(`exported ${handle.name} \u00b7 ${st.emitted} frames \u00b7 ${mb(st.bytes)} MB \u00b7 ${(st.ms / 1000).toFixed(1)} s${pixelNote}`);
     } catch (err) {
       if (mine.signal.aborted || err?.name === 'AbortError') say('export cancelled');   // cancel or picker dismissed
       else { console.error(err); say('export failed: ' + String(err?.message ?? err)); }
